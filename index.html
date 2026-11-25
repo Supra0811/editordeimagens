@@ -1,0 +1,4218 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocAnnotate v3.0 — Editor de PDF e Imagens</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Fonte Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- PDF.js (v3.11.174 via cdnjs) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <!-- pdf-lib (v1.17.1 via jsdelivr) -->
+  <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+
+  <style>
+    * {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      box-sizing: border-box;
+    }
+
+    /* Fundo quadriculado sutil da área de trabalho */
+    .workspace-bg {
+      background-color: #e2e8f0;
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    /* Evita rolagem/gestos nativos ao desenhar com toque ou caneta stylus */
+    #annotationCanvas,
+    #signaturePadCanvas {
+      touch-action: none;
+    }
+
+    /* Barras de rolagem discretas */
+    .thin-scrollbar::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .thin-scrollbar::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .thin-scrollbar::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    .thin-scrollbar::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    @keyframes slideUp {
+      from {
+        opacity: 0;
+        transform: translateY(10px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+    .toast-enter {
+      animation: slideUp 0.2s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 h-screen flex flex-col overflow-hidden select-none">
+
+  <!-- ===================================================================== -->
+  <!-- 1. BARRA SUPERIOR PRINCIPAL                                           -->
+  <!-- ===================================================================== -->
+  <header class="bg-white border-b border-slate-200 px-3 sm:px-4 py-2 flex items-center justify-between gap-2 z-30 shadow-2xs shrink-0">
+    <!-- Identidade, Nome do Arquivo e Indicadores de Modo/Auto-save -->
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shrink-0">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <path d="M9 15l2 2 4-4" />
+        </svg>
+      </div>
+      <div class="min-w-0">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <h1 class="font-bold text-slate-900 text-sm sm:text-base tracking-tight leading-none">DocAnnotate</h1>
+          <span class="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+            v3.0
+          </span>
+          <span id="docTypeBadge" class="hidden md:inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-600">
+            Pronto
+          </span>
+          <span id="fileModeBadge" class="hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-600">
+            Modo cópia / memória
+          </span>
+          <span id="autoSaveBadge" class="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            <span id="autoSaveBadgeText">Auto-save ativo</span>
+          </span>
+        </div>
+        <p id="fileNameLabel" class="text-xs text-slate-500 truncate max-w-[140px] sm:max-w-[260px] mt-0.5">
+          Nenhum documento aberto
+        </p>
+      </div>
+    </div>
+
+    <!-- Controles Centrais: Desfazer, Refazer e Zoom -->
+    <div class="hidden lg:flex items-center gap-2">
+      <!-- Histórico -->
+      <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+        <button
+          id="btnUndo"
+          type="button"
+          disabled
+          title="Desfazer (Ctrl+Z)"
+          class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 7v6h6"/>
+            <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>
+          </svg>
+          <span>Desfazer</span>
+        </button>
+
+        <button
+          id="btnRedo"
+          type="button"
+          disabled
+          title="Refazer (Ctrl+Y)"
+          class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 7v6h-6"/>
+            <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/>
+          </svg>
+          <span>Refazer</span>
+        </button>
+      </div>
+
+      <!-- Zoom -->
+      <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+        <button
+          id="btnZoomOut"
+          type="button"
+          disabled
+          title="Diminuir Zoom (-)"
+          class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-700 hover:bg-white disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+        </button>
+
+        <button
+          id="btnZoomReset"
+          type="button"
+          disabled
+          title="Zoom 100%"
+          class="px-2 h-7 rounded-lg text-xs font-semibold text-slate-700 hover:bg-white disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer min-w-[52px]"
+        >
+          100%
+        </button>
+
+        <button
+          id="btnZoomIn"
+          type="button"
+          disabled
+          title="Aumentar Zoom (+)"
+          class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-700 hover:bg-white disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"/>
+            <line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+        </button>
+
+        <button
+          id="btnZoomFit"
+          type="button"
+          disabled
+          title="Ajustar página à largura da tela"
+          class="px-2.5 h-7 rounded-lg text-xs font-medium text-slate-700 hover:bg-white disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+        >
+          Ajustar
+        </button>
+      </div>
+    </div>
+
+    <!-- Ações de Arquivo, Sessão e Painel de Miniaturas -->
+    <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <input
+        type="file"
+        id="fileInput"
+        accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+        class="hidden"
+      />
+
+      <button
+        id="btnClearSession"
+        type="button"
+        disabled
+        title="Limpar sessão salva no navegador e começar do zero"
+        class="hidden md:inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-600 bg-slate-100 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+      >
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 6h18"/>
+          <path d="M8 6V4h8v2"/>
+          <path d="M19 6l-1 14H6L5 6"/>
+        </svg>
+        <span>Limpar sessão</span>
+      </button>
+
+      <button
+        id="btnNewBlank"
+        type="button"
+        title="Criar documento A4 em branco"
+        class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+      >
+        <svg class="w-4 h-4 text-slate-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="12" y1="18" x2="12" y2="12"/>
+          <line x1="9" y1="15" x2="15" y2="15"/>
+        </svg>
+        <span class="hidden sm:inline">Novo A4</span>
+      </button>
+
+      <button
+        id="btnOpenFile"
+        type="button"
+        title="Abrir PDF ou Imagem (PNG, JPG, WEBP)"
+        class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 transition shadow-2xs cursor-pointer"
+      >
+        <svg class="w-4 h-4 text-indigo-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/>
+          <line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        <span>Abrir</span>
+      </button>
+
+      <button
+        id="btnSaveDirect"
+        type="button"
+        disabled
+        title="Salvar alterações no arquivo original ou baixar (Ctrl+S)"
+        class="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed transition shadow-sm cursor-pointer"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+          <polyline points="17 21 17 13 7 13 7 21"/>
+          <polyline points="7 3 7 8 15 8"/>
+        </svg>
+        <span>Salvar <span class="hidden xl:inline opacity-80">(Ctrl+S)</span></span>
+      </button>
+
+      <button
+        id="btnSaveAs"
+        type="button"
+        disabled
+        title="Salvar como nova cópia ou converter imagem para PDF"
+        class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span class="hidden sm:inline">Salvar como...</span>
+      </button>
+
+      <button
+        id="btnToggleThumbnails"
+        type="button"
+        disabled
+        title="Mostrar ou ocultar painel de páginas"
+        class="p-2 rounded-xl text-slate-600 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+          <line x1="15" y1="3" x2="15" y2="21"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- 2. BARRA CONTEXTUAL DE PROPRIEDADES                                   -->
+  <!-- ===================================================================== -->
+  <div class="bg-white border-b border-slate-200 px-3 sm:px-4 py-1.5 flex items-center justify-between gap-3 overflow-x-auto no-scrollbar z-20 shrink-0">
+    <div class="flex items-center gap-3 shrink-0">
+      <!-- Paleta de Cores Rápidas -->
+      <div class="flex items-center gap-1.5" aria-label="Paleta de cores">
+        <button type="button" data-color="#111827" title="Preto" class="color-swatch w-5 h-5 rounded-full bg-[#111827] border-2 border-white ring-2 ring-indigo-600 transition cursor-pointer"></button>
+        <button type="button" data-color="#ef4444" title="Vermelho" class="color-swatch w-5 h-5 rounded-full bg-[#ef4444] border-2 border-white ring-1 ring-slate-300 transition cursor-pointer"></button>
+        <button type="button" data-color="#2563eb" title="Azul" class="color-swatch w-5 h-5 rounded-full bg-[#2563eb] border-2 border-white ring-1 ring-slate-300 transition cursor-pointer"></button>
+        <button type="button" data-color="#16a34a" title="Verde" class="color-swatch w-5 h-5 rounded-full bg-[#16a34a] border-2 border-white ring-1 ring-slate-300 transition cursor-pointer"></button>
+        <button type="button" data-color="#facc15" title="Amarelo Marca-texto" class="color-swatch w-5 h-5 rounded-full bg-[#facc15] border-2 border-white ring-1 ring-slate-300 transition cursor-pointer"></button>
+        <button type="button" data-color="#ffffff" title="Branco" class="color-swatch w-5 h-5 rounded-full bg-[#ffffff] border border-slate-300 ring-1 ring-slate-300 transition cursor-pointer"></button>
+
+        <!-- Seletor de Cor Personalizada -->
+        <label title="Cor personalizada" class="relative w-6 h-6 rounded-lg border border-slate-300 flex items-center justify-center bg-slate-50 hover:bg-slate-100 cursor-pointer ml-0.5 overflow-hidden">
+          <input type="color" id="customColorPicker" value="#111827" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer" />
+          <svg class="w-3.5 h-3.5 text-slate-600 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/>
+            <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/>
+            <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>
+            <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/>
+            <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>
+          </svg>
+        </label>
+      </div>
+
+      <div class="h-5 w-px bg-slate-200"></div>
+
+      <!-- Espessura do Traço / Forma -->
+      <div class="flex items-center gap-1.5" title="Espessura do traço ou forma">
+        <svg class="w-4 h-4 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="4" y1="6" x2="20" y2="6" stroke-width="1.5" stroke-linecap="round"/>
+          <line x1="4" y1="12" x2="20" y2="12" stroke-width="3" stroke-linecap="round"/>
+          <line x1="4" y1="18" x2="20" y2="18" stroke-width="5" stroke-linecap="round"/>
+        </svg>
+        <input id="strokeWidthSlider" type="range" min="1" max="24" value="3" class="w-20 accent-indigo-600 cursor-pointer" />
+        <span id="strokeWidthLabel" class="text-xs font-medium text-slate-600 w-7 text-right">3px</span>
+      </div>
+
+      <div class="h-5 w-px bg-slate-200"></div>
+
+      <!-- Propriedades de Texto (Tamanho + Fundo Branco Opaco) -->
+      <div class="flex items-center gap-2">
+        <div class="flex items-center gap-1" title="Tamanho da fonte">
+          <span class="text-xs font-bold text-slate-500">Aa</span>
+          <select id="fontSizeSelect" class="text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer">
+            <option value="12">12 px</option>
+            <option value="16">16 px</option>
+            <option value="20" selected>20 px</option>
+            <option value="26">26 px</option>
+            <option value="34">34 px</option>
+            <option value="44">44 px</option>
+          </select>
+        </div>
+
+        <label
+          title="Adiciona um fundo branco sólido atrás do texto para cobrir trechos ou preencher formulários"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer transition"
+        >
+          <input type="checkbox" id="chkTextOpaqueBg" class="rounded accent-indigo-600 w-3.5 h-3.5 cursor-pointer" />
+          <span>Fundo branco opaco</span>
+        </label>
+      </div>
+
+      <!-- Ações Contextuais da Assinatura -->
+      <div id="signatureContextActions" class="hidden flex items-center gap-1.5 pl-2 border-l border-slate-200">
+        <button
+          id="btnStampSavedSignature"
+          type="button"
+          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition cursor-pointer"
+        >
+          <span>Carimbar Salva</span>
+        </button>
+        <button
+          id="btnOpenSignatureModal"
+          type="button"
+          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+        >
+          <span>Desenhar / Editar</span>
+        </button>
+      </div>
+
+      <!-- Ações Contextuais do(s) Objeto(s) Selecionado(s) -->
+      <div id="selectedObjectActions" class="hidden flex items-center gap-1.5 pl-2 border-l border-slate-200">
+        <button
+          id="btnDuplicateObj"
+          type="button"
+          title="Duplicar seleção (Ctrl+D)"
+          class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+          </svg>
+          <span>Duplicar</span>
+        </button>
+
+        <button
+          id="btnBringFront"
+          type="button"
+          title="Trazer seleção para a frente"
+          class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="17 11 12 6 7 11"/>
+            <polyline points="17 18 12 13 7 18"/>
+          </svg>
+          <span class="hidden sm:inline">Trazer para frente</span>
+        </button>
+
+        <button
+          id="btnSendBack"
+          type="button"
+          title="Enviar seleção para trás"
+          class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="7 13 12 18 17 13"/>
+            <polyline points="7 6 12 11 17 6"/>
+          </svg>
+          <span class="hidden sm:inline">Enviar para trás</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Ações Rápidas da Direita -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button
+        id="btnUndoMobile"
+        type="button"
+        disabled
+        title="Desfazer (Ctrl+Z)"
+        class="lg:hidden p-1.5 rounded-lg text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 transition cursor-pointer"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>
+        </svg>
+      </button>
+      <button
+        id="btnRedoMobile"
+        type="button"
+        disabled
+        title="Refazer (Ctrl+Y)"
+        class="lg:hidden p-1.5 rounded-lg text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 transition cursor-pointer"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/>
+        </svg>
+      </button>
+
+      <button
+        id="btnDeleteSelected"
+        type="button"
+        disabled
+        title="Apagar objeto(s) selecionado(s) (Delete)"
+        class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-rose-600 bg-rose-50 hover:bg-rose-100 disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+      >
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="3 6 5 6 21 6"/>
+          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+        </svg>
+        <span class="hidden sm:inline">Excluir Item</span>
+      </button>
+
+      <button
+        id="btnClearPage"
+        type="button"
+        disabled
+        title="Limpar todas as anotações da página atual"
+        class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:pointer-events-none transition cursor-pointer"
+      >
+        <span>Limpar Página</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 3. ÁREA PRINCIPAL (BARRA DE FERRAMENTAS + CANVAS + MINIATURAS)        -->
+  <!-- ===================================================================== -->
+  <div class="flex-1 flex flex-col md:flex-row overflow-hidden relative">
+
+    <!-- Barra Lateral de Ferramentas -->
+    <aside
+      aria-label="Ferramentas de anotação"
+      class="order-2 md:order-1 bg-white border-t md:border-t-0 md:border-r border-slate-200 px-2 py-1.5 md:py-3 flex md:flex-col items-center justify-around md:justify-start gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar z-20 shrink-0"
+    >
+      <!-- Selecionar / Arrastar Seleção / Mover (V) -->
+      <button type="button" data-tool="select" title="Selecionar (clique ou arraste para selecionar vários) (V)" class="tool-btn w-10 h-10 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer shrink-0">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/>
+          <path d="M13 13l6 6"/>
+        </svg>
+      </button>
+
+      <!-- Caneta Livre (P) -->
+      <button type="button" data-tool="pen" title="Caneta livre (P)" class="tool-btn w-10 h-10 rounded-xl flex items-center justify-center bg-indigo-600 text-white shadow-xs transition cursor-pointer shrink-0">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 19l7-7 3 3-7 7-3-3z"/>
+          <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/>
+          <path d="M2 2l7.586 7.586"/>
+          <circle cx="11" cy="11" r="2"/>
+        </svg>
+      </button>
+
+      <!-- Marca-texto (H) -->
+      <button type="button" data-tool="highlighter" title="Marca-texto semitransparente (H)" class="tool-btn w-10 h-10 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer shrink-0">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 11l-6 6v3h9l3-3"/>
+          <path d="M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>
+        </svg>
+      </button>
+
+      <div class="hidden md:block w-6 h-px bg-slate-200 my-0.5"></div>
+
+      <!-- Seta (A) -->
+      <button type="button" data-tool="arrow" title="Seta indicativa (A)" class="tool-btn w-10 h-10 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer shrink-0">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="5" y1="19" x2="19" y2="5"/>
+          <polyline points="9 5 19 5 19 15"/>
+        </svg>
+      </button>
+
+      <!-- Retângulo (R) -->
+      <button type="button" data-tool="rect" title="Retângulo (R)" class="tool-btn w-10 h-10 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer shrink-0">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="5" width="18" height="14" rx="2"/>
+        </svg>
+      </button>
+
+      <!-- Elipse / Círculo (O) -->
+      <button type="button" data-tool="ellipse" title="Círculo / Elipse (O)" class="tool-btn w-10 h-10 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer shrink-0">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+        </svg>
+      </button>
+
+      <div class="hidden md:block w-6 h-px bg-slate-200 my-0.5"></div>
+
+      <!-- Texto (T) -->
+      <button type="button" data-tool="text" title="Adicionar texto (T)" class="tool-btn w-10 h-10 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer shrink-0">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="4 7 4 4 20 4 20 7"/>
+          <line x1="9" y1="20" x2="15" y2="20"/>
+          <line x1="12" y1="4" x2="12" y2="20"/>
+        </svg>
+      </button>
+
+      <!-- Assinatura (S) -->
+      <button type="button" data-tool="signature" title="Assinatura salva (S)" class="tool-btn w-10 h-10 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer shrink-0">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 19H4"/>
+          <path d="M4 15c2.5-4 4.5-6 6-4s1 5 3 3 3.5-5 5-3c1 1.3.5 3.2 2 4"/>
+        </svg>
+      </button>
+
+      <!-- Inserir Imagem (I) -->
+      <input
+        type="file"
+        id="insertImageInput"
+        accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+        class="hidden"
+      />
+      <button type="button" id="btnInsertImage" title="Inserir imagem sobre a página (I)" class="w-10 h-10 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer shrink-0">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+          <circle cx="8.5" cy="8.5" r="1.5"/>
+          <polyline points="21 15 16 10 5 21"/>
+        </svg>
+      </button>
+
+      <!-- Borracha (E) -->
+      <button type="button" data-tool="eraser" title="Borracha de objetos (E)" class="tool-btn w-10 h-10 rounded-xl flex items-center justify-center text-slate-600 hover:bg-slate-100 transition cursor-pointer shrink-0">
+        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 20H7L3 16c-.8-.8-.8-2 0-2.8L13.8 2.4c.8-.8 2-.8 2.8 0L21 6.8c.8.8.8 2 0 2.8L11 20"/>
+        </svg>
+      </button>
+    </aside>
+
+    <!-- Área Central de Trabalho (Canvas) -->
+    <main id="workspace" class="order-1 md:order-2 flex-1 workspace-bg overflow-auto thin-scrollbar relative flex flex-col items-center p-4 sm:p-8">
+
+      <!-- Tela Inicial (Empty State) -->
+      <div id="emptyState" class="my-auto max-w-lg w-full bg-white rounded-3xl p-7 sm:p-9 shadow-xl border border-slate-200/80 text-center">
+        <div class="w-16 h-16 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto mb-5 border border-indigo-100">
+          <svg class="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <path d="M12 18v-6"/>
+            <path d="M9 15l3-3 3 3"/>
+          </svg>
+        </div>
+
+        <h2 class="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+          Edite PDFs e Imagens direto no navegador
+        </h2>
+        <p class="text-sm text-slate-500 mt-2 leading-relaxed">
+          Abra um arquivo PDF ou imagem para desenhar livremente, adicionar textos selecionáveis, inserir imagens ou carimbar sua assinatura e salvar localmente.
+        </p>
+
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-3 mt-6">
+          <button
+            id="btnEmptyOpen"
+            type="button"
+            class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition shadow-md cursor-pointer"
+          >
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <span>Abrir PDF ou Imagem</span>
+          </button>
+
+          <button
+            id="btnEmptyBlank"
+            type="button"
+            class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+          >
+            <svg class="w-4 h-4 text-slate-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <line x1="12" y1="8" x2="12" y2="16"/>
+              <line x1="8" y1="12" x2="16" y2="12"/>
+            </svg>
+            <span>Criar Folha A4 em Branco</span>
+          </button>
+        </div>
+
+        <p class="text-xs text-slate-400 mt-5">
+          Ou arraste e solte um arquivo <strong class="font-medium text-slate-500">PDF, PNG, JPG ou WEBP</strong> em qualquer lugar desta janela
+        </p>
+      </div>
+
+      <!-- Palco do Documento Aberto -->
+      <div id="documentStage" class="hidden flex flex-col items-center gap-4 my-auto">
+        <div id="pageWrapper" class="relative bg-white shadow-2xl rounded-xs overflow-hidden ring-1 ring-slate-900/10">
+          <canvas id="bgCanvas" class="block w-full h-full pointer-events-none"></canvas>
+          <canvas id="annotationCanvas" class="absolute inset-0 w-full h-full block"></canvas>
+
+          <!-- Editor de Texto Flutuante -->
+          <div id="floatingTextContainer" class="hidden absolute z-30">
+            <textarea
+              id="floatingTextInput"
+              rows="1"
+              placeholder="Digite o texto..."
+              class="px-2 py-1 rounded-lg border-2 border-indigo-500 shadow-lg focus:outline-none resize-none leading-snug font-medium"
+            ></textarea>
+            <div class="flex items-center gap-1 mt-1 bg-white/95 backdrop-blur-xs p-1 rounded-lg shadow-md border border-slate-200 w-fit">
+              <button
+                id="btnConfirmText"
+                type="button"
+                title="Confirmar texto (Enter)"
+                class="px-2 py-0.5 rounded-md text-[11px] font-semibold text-white bg-indigo-600 hover:bg-indigo-700 cursor-pointer"
+              >
+                OK
+              </button>
+              <button
+                id="btnCancelText"
+                type="button"
+                title="Cancelar (Esc)"
+                class="px-2 py-0.5 rounded-md text-[11px] font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Barra Flutuante Inferior de Navegação entre Páginas e Zoom Mobile -->
+        <div class="sticky bottom-2 z-20 flex items-center gap-2 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-2xl shadow-lg border border-slate-200/90">
+          <button
+            id="btnPrevPage"
+            type="button"
+            disabled
+            title="Página anterior"
+            class="p-1.5 rounded-xl text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
+          >
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"/>
+            </svg>
+          </button>
+
+          <span id="pageIndicator" class="text-xs font-semibold text-slate-700 px-2 min-w-[110px] text-center">
+            Página 1 de 1
+          </span>
+
+          <button
+            id="btnNextPage"
+            type="button"
+            disabled
+            title="Próxima página"
+            class="p-1.5 rounded-xl text-slate-700 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none transition cursor-pointer"
+          >
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6"/>
+            </svg>
+          </button>
+
+          <!-- Controles compactos de Zoom em telas < lg -->
+          <div class="lg:hidden flex items-center gap-1 pl-2 border-l border-slate-200">
+            <button id="btnZoomOutMobile" type="button" title="Diminuir zoom" class="p-1.5 rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <button id="btnZoomFitMobile" type="button" title="Ajustar à tela" class="px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer">
+              Ajustar
+            </button>
+            <button id="btnZoomInMobile" type="button" title="Aumentar zoom" class="p-1.5 rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Painel Lateral Direito de Miniaturas das Páginas -->
+    <aside
+      id="thumbnailsSidebar"
+      class="hidden order-3 w-56 bg-white border-l border-slate-200 flex flex-col shrink-0 z-20"
+    >
+      <div class="px-3 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
+        <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Páginas</span>
+        <div class="flex items-center gap-1">
+          <button
+            id="btnAddBlankPage"
+            type="button"
+            title="Inserir nova página A4 em branco"
+            class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition cursor-pointer"
+          >
+            <span>+ Página</span>
+          </button>
+          <button
+            id="btnCloseThumbnails"
+            type="button"
+            title="Fechar painel de páginas"
+            class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+          >
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="thumbnailsList" class="flex-1 overflow-y-auto thin-scrollbar p-3 space-y-3"></div>
+    </aside>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 4. MODAL DE ASSINATURA REUTILIZÁVEL                                   -->
+  <!-- ===================================================================== -->
+  <div id="signatureModal" class="hidden fixed inset-0 bg-slate-900/55 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-100">
+      <div class="flex items-center justify-between mb-3">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">Criar / Editar Assinatura</h3>
+          <p class="text-xs text-slate-500">Desenhe sua assinatura abaixo para salvar e carimbar no documento</p>
+        </div>
+        <button id="btnCloseSigModal" type="button" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <!-- Cores da tinta da assinatura -->
+      <div class="flex items-center justify-between mb-2">
+        <div class="flex items-center gap-2">
+          <span class="text-xs font-medium text-slate-600">Tinta:</span>
+          <button type="button" data-sig-color="#111827" title="Preto" class="sig-color-btn w-5 h-5 rounded-full bg-[#111827] border-2 border-white ring-2 ring-indigo-600 cursor-pointer"></button>
+          <button type="button" data-sig-color="#1d4ed8" title="Azul Caneta" class="sig-color-btn w-5 h-5 rounded-full bg-[#1d4ed8] border-2 border-white ring-1 ring-slate-300 cursor-pointer"></button>
+        </div>
+
+        <button id="btnClearSigPad" type="button" class="text-xs font-medium text-rose-600 hover:underline cursor-pointer">
+          Limpar quadro
+        </button>
+      </div>
+
+      <!-- Quadro de desenho da assinatura -->
+      <div class="relative rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 overflow-hidden h-48">
+        <canvas id="signaturePadCanvas" class="w-full h-full block cursor-crosshair"></canvas>
+        <div class="pointer-events-none absolute inset-x-8 bottom-8 border-b border-slate-300"></div>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 mt-5">
+        <button id="btnCancelSigModal" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer">
+          Cancelar
+        </button>
+        <button id="btnSaveAndStampSig" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition shadow-sm cursor-pointer">
+          Salvar e Aplicar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 5. MODAL DE CONFIRMAÇÃO GENÉRICO                                      -->
+  <!-- ===================================================================== -->
+  <div id="confirmModal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-100">
+      <div class="w-11 h-11 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center mb-4">
+        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+          <line x1="12" y1="9" x2="12" y2="13"/>
+          <line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>
+      </div>
+      <h3 id="confirmModalTitle" class="text-base font-bold text-slate-900">Limpar anotações desta página?</h3>
+      <p id="confirmModalMessage" class="text-sm text-slate-500 mt-1.5">
+        Todos os desenhos, formas e textos da página atual serão removidos. Você pode reverter usando Desfazer (Ctrl+Z).
+      </p>
+      <div class="flex items-center justify-end gap-2 mt-6">
+        <button id="btnCancelClear" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer">
+          Cancelar
+        </button>
+        <button id="btnConfirmClear" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 transition cursor-pointer">
+          Confirmar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 5B. MODAL "SALVAR COMO..." (CÓPIA OU CONVERSÃO PARA PDF/PNG)          -->
+  <!-- ===================================================================== -->
+  <div id="saveAsModal" class="hidden fixed inset-0 bg-slate-900/55 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-slate-100">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">Salvar como...</h3>
+          <p class="text-xs text-slate-500">Salve uma nova cópia ou converta imagens para PDF</p>
+        </div>
+        <button id="btnCloseSaveAsModal" type="button" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="space-y-4">
+        <div>
+          <label for="saveAsFileNameInput" class="block text-xs font-semibold text-slate-700 mb-1">Nome do arquivo</label>
+          <input
+            id="saveAsFileNameInput"
+            type="text"
+            class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            placeholder="documento_editado"
+          />
+        </div>
+
+        <div>
+          <span class="block text-xs font-semibold text-slate-700 mb-1.5">Formato de exportação</span>
+          <div class="grid grid-cols-2 gap-2.5">
+            <label class="save-format-option flex items-start gap-2.5 p-3 rounded-xl border-2 border-indigo-600 bg-indigo-50/40 cursor-pointer transition">
+              <input type="radio" name="saveAsFormat" value="pdf" checked class="mt-0.5 accent-indigo-600 cursor-pointer" />
+              <div>
+                <span class="block text-xs font-bold text-slate-900">Documento PDF (.pdf)</span>
+                <span class="block text-[11px] text-slate-500 mt-0.5">Texto nativo selecionável e multipágina</span>
+              </div>
+            </label>
+
+            <label id="saveAsPngOptionLabel" class="save-format-option flex items-start gap-2.5 p-3 rounded-xl border-2 border-slate-200 hover:border-slate-300 cursor-pointer transition">
+              <input type="radio" name="saveAsFormat" value="png" class="mt-0.5 accent-indigo-600 cursor-pointer" />
+              <div>
+                <span class="block text-xs font-bold text-slate-900">Imagem PNG (.png)</span>
+                <span class="block text-[11px] text-slate-500 mt-0.5">Página atual em alta resolução</span>
+              </div>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 mt-6">
+        <button id="btnCancelSaveAs" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition cursor-pointer">
+          Cancelar
+        </button>
+        <button id="btnConfirmSaveAs" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition shadow-sm cursor-pointer">
+          Salvar Arquivo
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 6. OVERLAYS DE DRAG & DROP, CARREGAMENTO E TOASTS                     -->
+  <!-- ===================================================================== -->
+  <div
+    id="dropOverlay"
+    class="hidden fixed inset-0 bg-indigo-900/40 backdrop-blur-xs z-50 flex items-center justify-center p-6 pointer-events-none"
+  >
+    <div class="bg-white rounded-2xl p-8 max-w-md w-full text-center shadow-2xl border-2 border-dashed border-indigo-500">
+      <div class="w-14 h-14 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center mx-auto mb-3">
+        <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/>
+          <line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+      </div>
+      <h3 class="text-lg font-bold text-slate-900">Solte o arquivo para abrir</h3>
+      <p class="text-sm text-slate-500 mt-1">Suporta PDF, PNG, JPG e WEBP</p>
+    </div>
+  </div>
+
+  <div id="loadingOverlay" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl px-7 py-6 shadow-2xl flex flex-col items-center text-center max-w-xs w-full">
+      <div class="w-10 h-10 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-3"></div>
+      <p id="loadingText" class="text-sm font-semibold text-slate-800">Processando documento...</p>
+      <p class="text-xs text-slate-500 mt-1">Aguarde um instante</p>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- ===================================================================== -->
+  <!-- 7. MOTOR VETORIAL E LÓGICA COMPLETA DO DOCANNOTATE v3.0               -->
+  <!-- ===================================================================== -->
+  <script>
+    // Configuração do Worker do PDF.js
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc =
+        'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
+    const REFERENCE_WIDTH = 800;
+    const STORAGE_SIGNATURE_KEY = 'docannotate_saved_signature_v2';
+    const IDB_NAME = 'DocAnnotateDB';
+    const IDB_VERSION = 1;
+    const IDB_STORE = 'sessions';
+    const IDB_SESSION_KEY = 'currentSession';
+
+    // Estado Global da Aplicação
+    const state = {
+      docType: null, // 'pdf' | 'image' | 'blank'
+      fileName: 'documento',
+      displayFileName: 'Nenhum documento aberto',
+      mimeType: null,
+      fileHandle: null, // FileSystemFileHandle (edição direta no disco)
+      originalFileBuffer: null, // ArrayBuffer bruto (para PDF ou Imagem no IndexedDB)
+      pdfDoc: null, // PDFDocumentProxy (PDF.js)
+      pdfOriginalBytes: null, // Uint8Array preservado para pdf-lib
+      bgImage: null, // HTMLImageElement (quando docType === 'image')
+
+      // Lista ordenada de descritores de páginas
+      pages: [],
+      currentPageIndex: 0,
+      zoom: 1.0,
+      thumbnailsOpen: window.innerWidth >= 768,
+
+      // Ferramenta e estilos ativos
+      tool: 'pen', // 'select' | 'pen' | 'highlighter' | 'arrow' | 'rect' | 'ellipse' | 'text' | 'signature' | 'eraser'
+      color: '#111827',
+      strokeWidth: 3,
+      fontSize: 20,
+      textOpaqueBg: false,
+
+      // Interação no canvas, seleção múltipla (marquee) e área de transferência
+      selectedIds: [],
+      hoveredId: null,
+      clipboardObjects: [],
+      isDrawing: false,
+      draftObject: null,
+      marqueeBox: null, // { startX, startY, currentX, currentY }
+      marqueeAdditive: false,
+      marqueeBaseIds: [],
+      dragMode: null, // 'move' | 'resize-nw' | 'resize-ne' | 'resize-sw' | 'resize-se'
+      dragStartPos: { x: 0, y: 0 },
+      dragInitialBounds: null,
+      dragInitialItemsMap: null,
+      dragSnapshotSaved: false,
+
+      // Editor de texto flutuante
+      editingTextState: null, // { normX, normY, existingId }
+
+      // Callback de modal de confirmação
+      confirmCallback: null
+    };
+
+    // Referências aos elementos do DOM
+    const els = {
+      docTypeBadge: document.getElementById('docTypeBadge'),
+      fileModeBadge: document.getElementById('fileModeBadge'),
+      autoSaveBadge: document.getElementById('autoSaveBadge'),
+      autoSaveBadgeText: document.getElementById('autoSaveBadgeText'),
+      fileNameLabel: document.getElementById('fileNameLabel'),
+
+      btnUndo: document.getElementById('btnUndo'),
+      btnRedo: document.getElementById('btnRedo'),
+      btnUndoMobile: document.getElementById('btnUndoMobile'),
+      btnRedoMobile: document.getElementById('btnRedoMobile'),
+      btnZoomOut: document.getElementById('btnZoomOut'),
+      btnZoomReset: document.getElementById('btnZoomReset'),
+      btnZoomIn: document.getElementById('btnZoomIn'),
+      btnZoomFit: document.getElementById('btnZoomFit'),
+      btnZoomOutMobile: document.getElementById('btnZoomOutMobile'),
+      btnZoomFitMobile: document.getElementById('btnZoomFitMobile'),
+      btnZoomInMobile: document.getElementById('btnZoomInMobile'),
+
+      fileInput: document.getElementById('fileInput'),
+      btnClearSession: document.getElementById('btnClearSession'),
+      btnNewBlank: document.getElementById('btnNewBlank'),
+      btnOpenFile: document.getElementById('btnOpenFile'),
+      btnSaveDirect: document.getElementById('btnSaveDirect'),
+      btnSaveAs: document.getElementById('btnSaveAs'),
+      btnToggleThumbnails: document.getElementById('btnToggleThumbnails'),
+
+      colorSwatches: document.querySelectorAll('.color-swatch'),
+      customColorPicker: document.getElementById('customColorPicker'),
+      strokeWidthSlider: document.getElementById('strokeWidthSlider'),
+      strokeWidthLabel: document.getElementById('strokeWidthLabel'),
+      fontSizeSelect: document.getElementById('fontSizeSelect'),
+      chkTextOpaqueBg: document.getElementById('chkTextOpaqueBg'),
+
+      signatureContextActions: document.getElementById('signatureContextActions'),
+      btnStampSavedSignature: document.getElementById('btnStampSavedSignature'),
+      btnOpenSignatureModal: document.getElementById('btnOpenSignatureModal'),
+
+      selectedObjectActions: document.getElementById('selectedObjectActions'),
+      btnDuplicateObj: document.getElementById('btnDuplicateObj'),
+      btnBringFront: document.getElementById('btnBringFront'),
+      btnSendBack: document.getElementById('btnSendBack'),
+
+      btnDeleteSelected: document.getElementById('btnDeleteSelected'),
+      btnClearPage: document.getElementById('btnClearPage'),
+      toolBtns: document.querySelectorAll('.tool-btn'),
+      btnInsertImage: document.getElementById('btnInsertImage'),
+      insertImageInput: document.getElementById('insertImageInput'),
+
+      workspace: document.getElementById('workspace'),
+      emptyState: document.getElementById('emptyState'),
+      btnEmptyOpen: document.getElementById('btnEmptyOpen'),
+      btnEmptyBlank: document.getElementById('btnEmptyBlank'),
+
+      documentStage: document.getElementById('documentStage'),
+      pageWrapper: document.getElementById('pageWrapper'),
+      bgCanvas: document.getElementById('bgCanvas'),
+      annotationCanvas: document.getElementById('annotationCanvas'),
+
+      floatingTextContainer: document.getElementById('floatingTextContainer'),
+      floatingTextInput: document.getElementById('floatingTextInput'),
+      btnConfirmText: document.getElementById('btnConfirmText'),
+      btnCancelText: document.getElementById('btnCancelText'),
+
+      btnPrevPage: document.getElementById('btnPrevPage'),
+      pageIndicator: document.getElementById('pageIndicator'),
+      btnNextPage: document.getElementById('btnNextPage'),
+
+      thumbnailsSidebar: document.getElementById('thumbnailsSidebar'),
+      btnAddBlankPage: document.getElementById('btnAddBlankPage'),
+      btnCloseThumbnails: document.getElementById('btnCloseThumbnails'),
+      thumbnailsList: document.getElementById('thumbnailsList'),
+
+      signatureModal: document.getElementById('signatureModal'),
+      btnCloseSigModal: document.getElementById('btnCloseSigModal'),
+      btnClearSigPad: document.getElementById('btnClearSigPad'),
+      btnCancelSigModal: document.getElementById('btnCancelSigModal'),
+      btnSaveAndStampSig: document.getElementById('btnSaveAndStampSig'),
+      sigColorBtns: document.querySelectorAll('.sig-color-btn'),
+      signaturePadCanvas: document.getElementById('signaturePadCanvas'),
+
+      confirmModal: document.getElementById('confirmModal'),
+      confirmModalTitle: document.getElementById('confirmModalTitle'),
+      confirmModalMessage: document.getElementById('confirmModalMessage'),
+      btnCancelClear: document.getElementById('btnCancelClear'),
+      btnConfirmClear: document.getElementById('btnConfirmClear'),
+
+      saveAsModal: document.getElementById('saveAsModal'),
+      btnCloseSaveAsModal: document.getElementById('btnCloseSaveAsModal'),
+      saveAsFileNameInput: document.getElementById('saveAsFileNameInput'),
+      saveAsPngOptionLabel: document.getElementById('saveAsPngOptionLabel'),
+      btnCancelSaveAs: document.getElementById('btnCancelSaveAs'),
+      btnConfirmSaveAs: document.getElementById('btnConfirmSaveAs'),
+
+      dropOverlay: document.getElementById('dropOverlay'),
+      loadingOverlay: document.getElementById('loadingOverlay'),
+      loadingText: document.getElementById('loadingText'),
+      toastContainer: document.getElementById('toastContainer')
+    };
+
+    const annCtx = els.annotationCanvas.getContext('2d');
+    const sigPadCtx = els.signaturePadCanvas.getContext('2d');
+    const signatureImageCache = new Map();
+
+    // =====================================================================
+    // UTILITÁRIOS GERAIS E FEEDBACK VISUAL
+    // =====================================================================
+    function generateId(prefix = 'obj') {
+      return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    }
+
+    function cloneData(obj) {
+      return JSON.parse(JSON.stringify(obj));
+    }
+
+    function getCurrentPage() {
+      return state.pages[state.currentPageIndex] || null;
+    }
+
+    function getSelectedItems(page = getCurrentPage()) {
+      if (!page || !state.selectedIds.length) return [];
+      return page.annotations.filter((a) => state.selectedIds.includes(a.id));
+    }
+
+    function getEffectiveDimensions(page) {
+      const rot = ((page.rotation || 0) % 360 + 360) % 360;
+      if (rot === 90 || rot === 270) {
+        return { width: page.height, height: page.width };
+      }
+      return { width: page.width, height: page.height };
+    }
+
+    function setLoading(isLoading, text = 'Processando documento...') {
+      els.loadingText.textContent = text;
+      els.loadingOverlay.classList.toggle('hidden', !isLoading);
+    }
+
+    function showToast(message, type = 'info') {
+      const colors = {
+        info: 'bg-slate-900 text-white',
+        success: 'bg-emerald-600 text-white',
+        error: 'bg-rose-600 text-white'
+      };
+      const toast = document.createElement('div');
+      toast.className = `toast-enter px-4 py-2.5 rounded-xl text-xs font-medium shadow-lg pointer-events-auto max-w-sm ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      els.toastContainer.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => toast.remove(), 260);
+      }, 3600);
+    }
+
+    function openConfirmModal(title, message, onConfirm) {
+      els.confirmModalTitle.textContent = title;
+      els.confirmModalMessage.textContent = message;
+      state.confirmCallback = onConfirm;
+      els.confirmModal.classList.remove('hidden');
+    }
+
+    // =====================================================================
+    // PERSISTÊNCIA AUTOMÁTICA LOCAL (INDEXEDDB)
+    // =====================================================================
+    let autoSaveTimer = null;
+
+    function openSessionDB() {
+      return new Promise((resolve, reject) => {
+        if (!window.indexedDB) {
+          reject(new Error('IndexedDB indisponível'));
+          return;
+        }
+        const request = indexedDB.open(IDB_NAME, IDB_VERSION);
+        request.onupgradeneeded = (event) => {
+          const db = event.target.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE);
+          }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    }
+
+    function updateAutoSaveStatus(statusText, isSaving = false) {
+      if (!els.autoSaveBadgeText) return;
+      els.autoSaveBadgeText.textContent = statusText;
+      if (isSaving) {
+        els.autoSaveBadge.classList.remove('bg-emerald-50', 'text-emerald-700', 'border-emerald-200');
+        els.autoSaveBadge.classList.add('bg-amber-50', 'text-amber-700', 'border-amber-200');
+      } else {
+        els.autoSaveBadge.classList.remove('bg-amber-50', 'text-amber-700', 'border-amber-200');
+        els.autoSaveBadge.classList.add('bg-emerald-50', 'text-emerald-700', 'border-emerald-200');
+      }
+    }
+
+    function scheduleAutoSave() {
+      if (!state.docType) return;
+      updateAutoSaveStatus('Salvando...', true);
+      if (autoSaveTimer) clearTimeout(autoSaveTimer);
+      autoSaveTimer = setTimeout(() => {
+        saveSessionToIndexedDB();
+      }, 500);
+    }
+
+    async function saveSessionToIndexedDB() {
+      if (!state.docType) return;
+      try {
+        const db = await openSessionDB();
+        const serializedPages = state.pages.map((p) => ({
+          id: p.id,
+          sourceType: p.sourceType,
+          pdfPageIndex: p.pdfPageIndex,
+          width: p.width,
+          height: p.height,
+          rotation: p.rotation || 0,
+          annotations: cloneData(p.annotations || [])
+        }));
+
+        const sessionPayload = {
+          docType: state.docType,
+          fileName: state.fileName,
+          displayFileName: state.displayFileName,
+          mimeType: state.mimeType,
+          originalFileBuffer: state.originalFileBuffer || null,
+          pages: serializedPages,
+          currentPageIndex: state.currentPageIndex,
+          zoom: state.zoom,
+          updatedAt: Date.now()
+        };
+
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          const store = tx.objectStore(IDB_STORE);
+          store.put(sessionPayload, IDB_SESSION_KEY);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+
+        updateAutoSaveStatus('Salvo agora', false);
+        setTimeout(() => {
+          if (state.docType) updateAutoSaveStatus('Auto-save ativo', false);
+        }, 2000);
+      } catch (err) {
+        console.warn('Falha ao gravar auto-save no IndexedDB:', err);
+        updateAutoSaveStatus('Auto-save local', false);
+      }
+    }
+
+    async function clearSessionFromIndexedDB() {
+      try {
+        const db = await openSessionDB();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          const store = tx.objectStore(IDB_STORE);
+          store.delete(IDB_SESSION_KEY);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (err) {
+        console.warn('Falha ao limpar sessão no IndexedDB:', err);
+      }
+    }
+
+    function loadImageFromBlob(blob) {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          resolve(img);
+        };
+        img.onerror = (err) => {
+          URL.revokeObjectURL(url);
+          reject(err);
+        };
+        img.src = url;
+      });
+    }
+
+    async function restoreSessionFromIndexedDB() {
+      try {
+        const db = await openSessionDB();
+        const session = await new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const store = tx.objectStore(IDB_STORE);
+          const req = store.get(IDB_SESSION_KEY);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+
+        if (!session || !session.docType || !Array.isArray(session.pages) || session.pages.length === 0) {
+          return false;
+        }
+
+        setLoading(true, 'Restaurando sessão anterior...');
+
+        state.docType = session.docType;
+        state.fileName = session.fileName || 'documento';
+        state.displayFileName = session.displayFileName || 'Documento restaurado';
+        state.mimeType = session.mimeType || null;
+        state.fileHandle = null;
+        state.originalFileBuffer = session.originalFileBuffer || null;
+        state.pdfDoc = null;
+        state.pdfOriginalBytes = null;
+        state.bgImage = null;
+
+        if (session.docType === 'pdf' && session.originalFileBuffer) {
+          const bufferCopy = session.originalFileBuffer.slice(0);
+          state.pdfOriginalBytes = new Uint8Array(bufferCopy);
+          const loadingTask = pdfjsLib.getDocument({ data: state.pdfOriginalBytes.slice(0) });
+          state.pdfDoc = await loadingTask.promise;
+        } else if (session.docType === 'image' && session.originalFileBuffer) {
+          const blob = new Blob([session.originalFileBuffer], { type: session.mimeType || 'image/png' });
+          state.bgImage = await loadImageFromBlob(blob);
+        }
+
+        state.pages = session.pages.map((p) => ({
+          id: p.id || generateId('page'),
+          sourceType: p.sourceType,
+          pdfPageIndex: p.pdfPageIndex || null,
+          width: p.width || 794,
+          height: p.height || 1123,
+          rotation: p.rotation || 0,
+          annotations: p.annotations || [],
+          undoStack: [],
+          redoStack: []
+        }));
+
+        state.currentPageIndex = Math.min(session.currentPageIndex || 0, state.pages.length - 1);
+        state.selectedIds = [];
+        state.clipboardObjects = [];
+
+        const badgeLabels = { pdf: 'PDF', image: 'Imagem', blank: 'A4 em Branco' };
+        activateWorkspaceUI(state.displayFileName, badgeLabels[state.docType] || 'Documento');
+        await renderCurrentPage(true);
+        if (typeof session.zoom === 'number' && session.zoom > 0) {
+          setZoom(session.zoom);
+        }
+        renderAllThumbnails();
+        setLoading(false);
+        showToast('Sessão anterior restaurada automaticamente.', 'success');
+        return true;
+      } catch (err) {
+        console.warn('Não foi possível restaurar sessão anterior:', err);
+        setLoading(false);
+        return false;
+      }
+    }
+
+    function resetApplicationToEmptyState() {
+      cancelFloatingText();
+      state.docType = null;
+      state.fileName = 'documento';
+      state.displayFileName = 'Nenhum documento aberto';
+      state.mimeType = null;
+      state.fileHandle = null;
+      state.originalFileBuffer = null;
+      state.pdfDoc = null;
+      state.pdfOriginalBytes = null;
+      state.bgImage = null;
+      state.pages = [];
+      state.currentPageIndex = 0;
+      state.selectedIds = [];
+      state.hoveredId = null;
+
+      els.fileNameLabel.textContent = 'Nenhum documento aberto';
+      els.docTypeBadge.classList.add('hidden');
+      els.fileModeBadge.classList.add('hidden');
+      els.documentStage.classList.add('hidden');
+      els.emptyState.classList.remove('hidden');
+      els.thumbnailsSidebar.classList.add('hidden');
+
+      els.btnSaveDirect.disabled = true;
+      els.btnSaveAs.disabled = true;
+      els.btnClearSession.disabled = true;
+      els.btnToggleThumbnails.disabled = true;
+      els.btnClearPage.disabled = true;
+      els.btnDeleteSelected.disabled = true;
+      els.btnZoomOut.disabled = true;
+      els.btnZoomReset.disabled = true;
+      els.btnZoomIn.disabled = true;
+      els.btnZoomFit.disabled = true;
+      els.btnUndo.disabled = true;
+      els.btnRedo.disabled = true;
+      els.btnUndoMobile.disabled = true;
+      els.btnRedoMobile.disabled = true;
+      updateToolbarStates();
+    }
+
+    // =====================================================================
+    // CONTROLE DE HISTÓRICO (DESFAZER / REFAZER POR PÁGINA)
+    // =====================================================================
+    function pushUndoSnapshot(page = getCurrentPage()) {
+      if (!page) return;
+      page.undoStack.push(cloneData(page.annotations));
+      if (page.undoStack.length > 50) page.undoStack.shift();
+      page.redoStack = [];
+      updateToolbarStates();
+    }
+
+    function undo() {
+      const page = getCurrentPage();
+      if (!page || page.undoStack.length === 0) return;
+
+      cancelFloatingText();
+      page.redoStack.push(cloneData(page.annotations));
+      page.annotations = page.undoStack.pop();
+      state.selectedIds = [];
+      redrawAnnotations();
+      updateToolbarStates();
+      renderSingleThumbnail(state.currentPageIndex);
+      scheduleAutoSave();
+    }
+
+    function redo() {
+      const page = getCurrentPage();
+      if (!page || page.redoStack.length === 0) return;
+
+      cancelFloatingText();
+      page.undoStack.push(cloneData(page.annotations));
+      page.annotations = page.redoStack.pop();
+      state.selectedIds = [];
+      redrawAnnotations();
+      updateToolbarStates();
+      renderSingleThumbnail(state.currentPageIndex);
+      scheduleAutoSave();
+    }
+
+    function updateFileModeBadge() {
+      if (!state.docType) {
+        els.fileModeBadge.classList.add('hidden');
+        return;
+      }
+      els.fileModeBadge.classList.remove('hidden');
+      if (state.fileHandle) {
+        els.fileModeBadge.textContent = 'Edição direta no disco';
+        els.fileModeBadge.className =
+          'hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200';
+      } else {
+        els.fileModeBadge.textContent = 'Modo cópia / memória';
+        els.fileModeBadge.className =
+          'hidden xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-600';
+      }
+    }
+
+    function updateToolbarStates() {
+      const page = getCurrentPage();
+      const hasDoc = Boolean(page);
+      const canUndo = hasDoc && page.undoStack.length > 0;
+      const canRedo = hasDoc && page.redoStack.length > 0;
+      const hasSelection = hasDoc && state.selectedIds.length > 0;
+
+      els.btnUndo.disabled = !canUndo;
+      els.btnRedo.disabled = !canRedo;
+      els.btnUndoMobile.disabled = !canUndo;
+      els.btnRedoMobile.disabled = !canRedo;
+
+      els.btnClearPage.disabled = !hasDoc || page.annotations.length === 0;
+      els.btnDeleteSelected.disabled = !hasSelection;
+
+      els.selectedObjectActions.classList.toggle('hidden', !hasSelection);
+      els.signatureContextActions.classList.toggle('hidden', state.tool !== 'signature');
+
+      updateFileModeBadge();
+
+      if (hasDoc) {
+        els.pageIndicator.textContent = `Página ${state.currentPageIndex + 1} de ${state.pages.length}`;
+        els.btnPrevPage.disabled = state.currentPageIndex === 0;
+        els.btnNextPage.disabled = state.currentPageIndex >= state.pages.length - 1;
+      }
+    }
+
+    // =====================================================================
+    // ABERTURA DE ARQUIVOS (FILE SYSTEM ACCESS API + FALLBACK) E FOLHA A4
+    // =====================================================================
+    async function triggerOpenFileDialog() {
+      if (typeof window.showOpenFilePicker === 'function') {
+        try {
+          const [handle] = await window.showOpenFilePicker({
+            multiple: false,
+            types: [
+              {
+                description: 'Documentos PDF e Imagens (PNG, JPG, WEBP)',
+                accept: {
+                  'application/pdf': ['.pdf'],
+                  'image/png': ['.png'],
+                  'image/jpeg': ['.jpg', '.jpeg'],
+                  'image/webp': ['.webp']
+                }
+              }
+            ]
+          });
+          if (handle) {
+            const file = await handle.getFile();
+            await handleFileLoad(file, handle);
+          }
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          console.warn('File System Access API indisponível neste contexto, usando input padrão:', err);
+        }
+      }
+
+      els.fileInput.value = '';
+      els.fileInput.click();
+    }
+
+    function activateWorkspaceUI(displayName, badgeText) {
+      els.fileNameLabel.textContent = displayName;
+      els.docTypeBadge.textContent = badgeText;
+      els.docTypeBadge.classList.remove('hidden');
+
+      els.emptyState.classList.add('hidden');
+      els.documentStage.classList.remove('hidden');
+
+      els.btnSaveDirect.disabled = false;
+      els.btnSaveAs.disabled = false;
+      els.btnClearSession.disabled = false;
+      els.btnToggleThumbnails.disabled = false;
+      els.btnZoomOut.disabled = false;
+      els.btnZoomReset.disabled = false;
+      els.btnZoomIn.disabled = false;
+      els.btnZoomFit.disabled = false;
+
+      els.thumbnailsSidebar.classList.toggle('hidden', !state.thumbnailsOpen);
+      updateFileModeBadge();
+    }
+
+    function createBlankA4PageDescriptor() {
+      return {
+        id: generateId('page'),
+        sourceType: 'blank',
+        pdfPageIndex: null,
+        width: 794,
+        height: 1123,
+        rotation: 0,
+        annotations: [],
+        undoStack: [],
+        redoStack: []
+      };
+    }
+
+    async function createBlankDocument() {
+      cancelFloatingText();
+      state.docType = 'blank';
+      state.fileName = 'anotacoes_a4';
+      state.displayFileName = 'Documento em Branco (A4)';
+      state.mimeType = null;
+      state.fileHandle = null;
+      state.originalFileBuffer = null;
+      state.pdfDoc = null;
+      state.pdfOriginalBytes = null;
+      state.bgImage = null;
+      state.pages = [createBlankA4PageDescriptor()];
+      state.currentPageIndex = 0;
+      state.selectedIds = [];
+
+      activateWorkspaceUI(state.displayFileName, 'A4 em Branco');
+      await renderCurrentPage(true);
+      renderAllThumbnails();
+      scheduleAutoSave();
+      showToast('Documento A4 em branco criado.', 'success');
+    }
+
+    async function handleFileLoad(file, fileHandle = null) {
+      if (!file) return;
+      cancelFloatingText();
+
+      const lowerName = file.name.toLowerCase();
+      const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
+      const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(lowerName);
+
+      if (!isPdf && !isImage) {
+        showToast('Formato não suportado. Escolha um arquivo PDF, PNG, JPG ou WEBP.', 'error');
+        return;
+      }
+
+      setLoading(true, isPdf ? 'Carregando páginas do PDF...' : 'Carregando imagem...');
+
+      try {
+        const baseName = file.name.replace(/\.[^/.]+$/, '') || 'documento';
+        state.fileName = baseName;
+        state.displayFileName = file.name;
+        state.mimeType = file.type || (isPdf ? 'application/pdf' : 'image/png');
+        state.fileHandle = fileHandle || null;
+        state.selectedIds = [];
+        state.currentPageIndex = 0;
+
+        if (isPdf) {
+          const arrayBuffer = await file.arrayBuffer();
+          state.originalFileBuffer = arrayBuffer.slice(0);
+          state.pdfOriginalBytes = new Uint8Array(arrayBuffer.slice(0));
+
+          const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer.slice(0) });
+          const pdfDoc = await loadingTask.promise;
+
+          state.docType = 'pdf';
+          state.pdfDoc = pdfDoc;
+          state.bgImage = null;
+          state.pages = [];
+
+          for (let i = 1; i <= pdfDoc.numPages; i++) {
+            const pdfPage = await pdfDoc.getPage(i);
+            const vp = pdfPage.getViewport({ scale: 1 });
+            state.pages.push({
+              id: generateId('page'),
+              sourceType: 'pdf',
+              pdfPageIndex: i,
+              width: vp.width,
+              height: vp.height,
+              rotation: 0,
+              annotations: [],
+              undoStack: [],
+              redoStack: []
+            });
+          }
+
+          activateWorkspaceUI(file.name, `PDF • ${pdfDoc.numPages} pág.`);
+          await renderCurrentPage(true);
+          renderAllThumbnails();
+          scheduleAutoSave();
+          showToast(
+            fileHandle
+              ? `PDF aberto em modo de edição direta (${pdfDoc.numPages} página(s)).`
+              : `PDF carregado (${pdfDoc.numPages} página(s)).`,
+            'success'
+          );
+        } else {
+          const arrayBuffer = await file.arrayBuffer();
+          state.originalFileBuffer = arrayBuffer.slice(0);
+          const blob = new Blob([arrayBuffer], { type: state.mimeType });
+          const img = await loadImageFromBlob(blob);
+
+          state.docType = 'image';
+          state.pdfDoc = null;
+          state.pdfOriginalBytes = null;
+          state.bgImage = img;
+          state.pages = [
+            {
+              id: generateId('page'),
+              sourceType: 'image',
+              pdfPageIndex: null,
+              width: img.naturalWidth || 800,
+              height: img.naturalHeight || 600,
+              rotation: 0,
+              annotations: [],
+              undoStack: [],
+              redoStack: []
+            }
+          ];
+
+          activateWorkspaceUI(file.name, `Imagem • ${img.naturalWidth}×${img.naturalHeight}`);
+          await renderCurrentPage(true);
+          renderAllThumbnails();
+          scheduleAutoSave();
+          showToast(
+            fileHandle
+              ? 'Imagem aberta em modo de edição direta.'
+              : 'Imagem carregada e pronta para anotação.',
+            'success'
+          );
+        }
+      } catch (err) {
+        console.error('Erro ao abrir arquivo:', err);
+        showToast('Não foi possível abrir o arquivo. Verifique se não está protegido por senha.', 'error');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    // =====================================================================
+    // RENDERIZAÇÃO DE FUNDO (PÁGINA PDF, IMAGEM OU FOLHA EM BRANCO)
+    // =====================================================================
+    async function renderPageSourceToCanvas(pageDescriptor, targetCanvas, targetWidth, targetHeight) {
+      targetCanvas.width = Math.max(1, Math.round(targetWidth));
+      targetCanvas.height = Math.max(1, Math.round(targetHeight));
+      const ctx = targetCanvas.getContext('2d');
+      ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+
+      const rot = ((pageDescriptor.rotation || 0) % 360 + 360) % 360;
+
+      if (pageDescriptor.sourceType === 'blank') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
+        return;
+      }
+
+      if (pageDescriptor.sourceType === 'image' && state.bgImage) {
+        ctx.save();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
+
+        if (rot === 90) {
+          ctx.translate(targetCanvas.width, 0);
+          ctx.rotate(Math.PI / 2);
+          ctx.drawImage(state.bgImage, 0, 0, targetCanvas.height, targetCanvas.width);
+        } else if (rot === 180) {
+          ctx.translate(targetCanvas.width, targetCanvas.height);
+          ctx.rotate(Math.PI);
+          ctx.drawImage(state.bgImage, 0, 0, targetCanvas.width, targetCanvas.height);
+        } else if (rot === 270) {
+          ctx.translate(0, targetCanvas.height);
+          ctx.rotate(-Math.PI / 2);
+          ctx.drawImage(state.bgImage, 0, 0, targetCanvas.height, targetCanvas.width);
+        } else {
+          ctx.drawImage(state.bgImage, 0, 0, targetCanvas.width, targetCanvas.height);
+        }
+        ctx.restore();
+        return;
+      }
+
+      if (pageDescriptor.sourceType === 'pdf' && state.pdfDoc) {
+        const pdfPage = await state.pdfDoc.getPage(pageDescriptor.pdfPageIndex);
+        const totalRotation = ((pdfPage.rotate || 0) + rot) % 360;
+        const baseViewport = pdfPage.getViewport({ scale: 1, rotation: totalRotation });
+        const scale = targetCanvas.width / baseViewport.width;
+        const viewport = pdfPage.getViewport({ scale, rotation: totalRotation });
+
+        await pdfPage.render({
+          canvasContext: ctx,
+          viewport
+        }).promise;
+      }
+    }
+
+    async function renderCurrentPage(autoFit = false) {
+      const page = getCurrentPage();
+      if (!page) return;
+
+      const eff = getEffectiveDimensions(page);
+
+      if (autoFit) {
+        const workspaceWidth = Math.max(280, els.workspace.clientWidth - 48);
+        const baseScale = REFERENCE_WIDTH / eff.width;
+        const defaultCssWidth = eff.width * baseScale;
+        state.zoom = Math.min(1.15, Math.max(0.35, workspaceWidth / defaultCssWidth));
+      }
+
+      const baseScale = REFERENCE_WIDTH / eff.width;
+      const cssWidth = Math.round(eff.width * baseScale * state.zoom);
+      const cssHeight = Math.round(eff.height * baseScale * state.zoom);
+
+      els.pageWrapper.style.width = `${cssWidth}px`;
+      els.pageWrapper.style.height = `${cssHeight}px`;
+      els.btnZoomReset.textContent = `${Math.round(state.zoom * 100)}%`;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pixelWidth = Math.round(cssWidth * dpr);
+      const pixelHeight = Math.round(cssHeight * dpr);
+
+      await renderPageSourceToCanvas(page, els.bgCanvas, pixelWidth, pixelHeight);
+
+      els.annotationCanvas.width = pixelWidth;
+      els.annotationCanvas.height = pixelHeight;
+
+      redrawAnnotations();
+      updateToolbarStates();
+      highlightActiveThumbnail();
+    }
+
+    function setZoom(newZoom) {
+      if (!getCurrentPage()) return;
+      commitFloatingText();
+      state.zoom = Math.min(3.0, Math.max(0.25, newZoom));
+      renderCurrentPage(false);
+      scheduleAutoSave();
+    }
+
+    // =====================================================================
+    // PAINEL DE MINIATURAS E GERENCIAMENTO DE PÁGINAS
+    // =====================================================================
+    function highlightActiveThumbnail() {
+      const cards = els.thumbnailsList.querySelectorAll('.thumb-card');
+      cards.forEach((card, idx) => {
+        if (idx === state.currentPageIndex) {
+          card.classList.add('ring-2', 'ring-indigo-600', 'bg-indigo-50/40');
+          card.classList.remove('border-slate-200');
+        } else {
+          card.classList.remove('ring-2', 'ring-indigo-600', 'bg-indigo-50/40');
+          card.classList.add('border-slate-200');
+        }
+      });
+    }
+
+    async function renderSingleThumbnail(index) {
+      const page = state.pages[index];
+      const canvas = els.thumbnailsList.querySelector(`canvas[data-thumb-idx="${index}"]`);
+      if (!page || !canvas) return;
+
+      const eff = getEffectiveDimensions(page);
+      const thumbW = 160;
+      const thumbH = Math.max(40, Math.round(thumbW * (eff.height / eff.width)));
+
+      await renderPageSourceToCanvas(page, canvas, thumbW, thumbH);
+      const tCtx = canvas.getContext('2d');
+      renderAnnotationsToContext(tCtx, page.annotations, thumbW, thumbH, false);
+    }
+
+    async function renderAllThumbnails() {
+      els.thumbnailsList.innerHTML = '';
+
+      state.pages.forEach((page, idx) => {
+        const eff = getEffectiveDimensions(page);
+        const thumbW = 160;
+        const thumbH = Math.max(40, Math.round(thumbW * (eff.height / eff.width)));
+
+        const card = document.createElement('div');
+        card.className =
+          'thumb-card rounded-xl border border-slate-200 p-2 bg-slate-50/60 hover:bg-slate-100/70 transition cursor-pointer';
+        card.addEventListener('click', async () => {
+          if (state.currentPageIndex === idx) return;
+          commitFloatingText();
+          state.currentPageIndex = idx;
+          state.selectedIds = [];
+          await renderCurrentPage(false);
+        });
+
+        const canvasWrap = document.createElement('div');
+        canvasWrap.className = 'w-full bg-white rounded-lg overflow-hidden shadow-2xs border border-slate-200/80 flex items-center justify-center';
+
+        const canvas = document.createElement('canvas');
+        canvas.width = thumbW;
+        canvas.height = thumbH;
+        canvas.dataset.thumbIdx = String(idx);
+        canvas.className = 'w-full h-auto block';
+        canvasWrap.appendChild(canvas);
+
+        const footer = document.createElement('div');
+        footer.className = 'flex items-center justify-between mt-1.5 px-0.5';
+
+        const label = document.createElement('span');
+        label.className = 'text-[11px] font-semibold text-slate-600';
+        label.textContent = `Pág. ${idx + 1}`;
+
+        const actions = document.createElement('div');
+        actions.className = 'flex items-center gap-1';
+
+        const btnRotate = document.createElement('button');
+        btnRotate.type = 'button';
+        btnRotate.title = 'Girar página 90°';
+        btnRotate.className = 'p-1 rounded-md text-slate-500 hover:text-indigo-600 hover:bg-white transition cursor-pointer';
+        btnRotate.innerHTML = `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`;
+        btnRotate.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          commitFloatingText();
+          page.rotation = ((page.rotation || 0) + 90) % 360;
+          if (state.currentPageIndex === idx) {
+            await renderCurrentPage(false);
+          }
+          await renderSingleThumbnail(idx);
+          scheduleAutoSave();
+          showToast(`Página ${idx + 1} girada 90°.`, 'info');
+        });
+        actions.appendChild(btnRotate);
+
+        if (state.pages.length > 1) {
+          const btnDelete = document.createElement('button');
+          btnDelete.type = 'button';
+          btnDelete.title = 'Excluir página';
+          btnDelete.className = 'p-1 rounded-md text-slate-500 hover:text-rose-600 hover:bg-white transition cursor-pointer';
+          btnDelete.innerHTML = `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`;
+          btnDelete.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openConfirmModal(
+              `Excluir página ${idx + 1}?`,
+              'Esta página e todas as suas anotações serão removidas do documento exportado.',
+              async () => {
+                state.pages.splice(idx, 1);
+                if (state.currentPageIndex >= state.pages.length) {
+                  state.currentPageIndex = Math.max(0, state.pages.length - 1);
+                }
+                state.selectedIds = [];
+                await renderCurrentPage(false);
+                await renderAllThumbnails();
+                scheduleAutoSave();
+                showToast('Página removida.', 'info');
+              }
+            );
+          });
+          actions.appendChild(btnDelete);
+        }
+
+        footer.appendChild(label);
+        footer.appendChild(actions);
+
+        card.appendChild(canvasWrap);
+        card.appendChild(footer);
+        els.thumbnailsList.appendChild(card);
+      });
+
+      highlightActiveThumbnail();
+
+      for (let i = 0; i < state.pages.length; i++) {
+        await renderSingleThumbnail(i);
+      }
+    }
+
+    // =====================================================================
+    // RENDERIZAÇÃO VETORIAL DAS ANOTAÇÕES (CANETA, MARCA-TEXTO, FORMAS, TEXTO, ASSINATURA E IMAGEM)
+    // =====================================================================
+    function drawFreehandStroke(ctx, stroke, targetW, targetH) {
+      const pts = stroke.points;
+      if (!pts || pts.length === 0) return;
+
+      const scaleFactor = targetW / REFERENCE_WIDTH;
+      const baseWidth = Math.max(1, stroke.width * scaleFactor);
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = stroke.color;
+      ctx.fillStyle = stroke.color;
+
+      if (stroke.type === 'highlighter') {
+        ctx.globalAlpha = 0.35;
+        ctx.globalCompositeOperation = 'multiply';
+      }
+
+      if (pts.length === 1) {
+        const radius = baseWidth * (pts[0].p ? 0.5 + pts[0].p * 0.7 : 0.5);
+        ctx.beginPath();
+        ctx.arc(pts[0].x * targetW, pts[0].y * targetH, radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
+
+      for (let i = 1; i < pts.length; i++) {
+        const prev = pts[i - 1];
+        const curr = pts[i];
+        const pressure = curr.p && curr.p > 0 ? curr.p : 0.5;
+        const dynamicMult = stroke.type === 'highlighter' ? 1 : 0.65 + pressure * 0.7;
+
+        ctx.beginPath();
+        ctx.lineWidth = Math.max(1, baseWidth * dynamicMult);
+        ctx.moveTo(prev.x * targetW, prev.y * targetH);
+        ctx.lineTo(curr.x * targetW, curr.y * targetH);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    function drawShapeObject(ctx, shape, targetW, targetH) {
+      const scaleFactor = targetW / REFERENCE_WIDTH;
+      const lineWidth = Math.max(1.5, shape.width * scaleFactor);
+
+      ctx.save();
+      ctx.strokeStyle = shape.color;
+      ctx.fillStyle = shape.color;
+      ctx.lineWidth = lineWidth;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (shape.type === 'rect') {
+        const x = shape.x * targetW;
+        const y = shape.y * targetH;
+        const w = shape.w * targetW;
+        const h = shape.h * targetH;
+        ctx.strokeRect(x, y, w, h);
+      } else if (shape.type === 'ellipse') {
+        const cx = (shape.x + shape.w / 2) * targetW;
+        const cy = (shape.y + shape.h / 2) * targetH;
+        const rx = Math.abs(shape.w * targetW) / 2;
+        const ry = Math.abs(shape.h * targetH) / 2;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, Math.max(1, rx), Math.max(1, ry), 0, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (shape.type === 'arrow') {
+        const x1 = shape.x1 * targetW;
+        const y1 = shape.y1 * targetH;
+        const x2 = shape.x2 * targetW;
+        const y2 = shape.y2 * targetH;
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const headLen = Math.max(12 * scaleFactor, lineWidth * 3.8);
+
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(
+          x2 - headLen * Math.cos(angle - Math.PI / 6),
+          y2 - headLen * Math.sin(angle - Math.PI / 6)
+        );
+        ctx.lineTo(
+          x2 - headLen * Math.cos(angle + Math.PI / 6),
+          y2 - headLen * Math.sin(angle + Math.PI / 6)
+        );
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    function measureTextMetrics(ctx, item, targetW, targetH) {
+      const scaleFactor = targetW / REFERENCE_WIDTH;
+      const fontSizePx = Math.max(10, item.fontSize * scaleFactor);
+      const lineHeight = fontSizePx * 1.25;
+      const padX = 6 * scaleFactor;
+      const padY = 4 * scaleFactor;
+
+      ctx.save();
+      ctx.font = `600 ${fontSizePx}px Inter, sans-serif`;
+      const lines = (item.text || '').split('\n');
+      let maxWidth = 0;
+      for (const line of lines) {
+        const w = ctx.measureText(line || ' ').width;
+        if (w > maxWidth) maxWidth = w;
+      }
+      ctx.restore();
+
+      const x = item.x * targetW;
+      const y = item.y * targetH;
+      const totalWidth = Math.max(24 * scaleFactor, maxWidth + padX * 2);
+      const totalHeight = Math.max(lineHeight + padY, lines.length * lineHeight + padY);
+
+      return {
+        x,
+        y,
+        width: totalWidth,
+        height: totalHeight,
+        fontSizePx,
+        lineHeight,
+        padX,
+        padY,
+        lines
+      };
+    }
+
+    function drawTextObject(ctx, item, targetW, targetH) {
+      const m = measureTextMetrics(ctx, item, targetW, targetH);
+
+      ctx.save();
+      if (item.opaqueBg) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(m.x - m.padX, m.y - m.padY * 0.5, m.width, m.height);
+      }
+
+      ctx.font = `600 ${m.fontSizePx}px Inter, sans-serif`;
+      ctx.fillStyle = item.color;
+      ctx.textBaseline = 'top';
+
+      m.lines.forEach((line, idx) => {
+        ctx.fillText(line, m.x, m.y + idx * m.lineHeight);
+      });
+      ctx.restore();
+    }
+
+    function drawSignatureObject(ctx, item, targetW, targetH) {
+      if (!item.dataUrl) return;
+      const x = item.x * targetW;
+      const y = item.y * targetH;
+      const w = item.w * targetW;
+      const h = item.h * targetH;
+
+      let cachedImg = signatureImageCache.get(item.dataUrl);
+      if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
+        ctx.drawImage(cachedImg, x, y, w, h);
+      } else if (!cachedImg) {
+        const img = new Image();
+        img.onload = () => {
+          redrawAnnotations();
+          renderSingleThumbnail(state.currentPageIndex);
+        };
+        img.src = item.dataUrl;
+        signatureImageCache.set(item.dataUrl, img);
+      }
+    }
+
+    function getObjectPixelBounds(ctx, item, targetW, targetH) {
+      if (!item) return null;
+
+      if (item.type === 'pen' || item.type === 'highlighter') {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const pt of item.points) {
+          const px = pt.x * targetW;
+          const py = pt.y * targetH;
+          if (px < minX) minX = px;
+          if (py < minY) minY = py;
+          if (px > maxX) maxX = px;
+          if (py > maxY) maxY = py;
+        }
+        const pad = Math.max(8, (item.width * (targetW / REFERENCE_WIDTH)) / 2 + 4);
+        return { x: minX - pad, y: minY - pad, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 };
+      }
+
+      if (item.type === 'rect' || item.type === 'ellipse' || item.type === 'signature' || item.type === 'image') {
+        const rx = Math.min(item.x, item.x + item.w) * targetW;
+        const ry = Math.min(item.y, item.y + item.h) * targetH;
+        const rw = Math.abs(item.w) * targetW;
+        const rh = Math.abs(item.h) * targetH;
+        const pad = item.type === 'signature' || item.type === 'image' ? 2 : 6;
+        return { x: rx - pad, y: ry - pad, w: rw + pad * 2, h: rh + pad * 2 };
+      }
+
+      if (item.type === 'arrow') {
+        const minX = Math.min(item.x1, item.x2) * targetW;
+        const minY = Math.min(item.y1, item.y2) * targetH;
+        const maxX = Math.max(item.x1, item.x2) * targetW;
+        const maxY = Math.max(item.y1, item.y2) * targetH;
+        const pad = 10;
+        return { x: minX - pad, y: minY - pad, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 };
+      }
+
+      if (item.type === 'text') {
+        const m = measureTextMetrics(ctx, item, targetW, targetH);
+        return { x: m.x - m.padX, y: m.y - m.padY * 0.5, w: m.width, h: m.height };
+      }
+
+      return null;
+    }
+
+    function getGroupPixelBounds(ctx, items, targetW, targetH) {
+      if (!items || items.length === 0) return null;
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const item of items) {
+        const b = getObjectPixelBounds(ctx, item, targetW, targetH);
+        if (!b) continue;
+        minX = Math.min(minX, b.x);
+        minY = Math.min(minY, b.y);
+        maxX = Math.max(maxX, b.x + b.w);
+        maxY = Math.max(maxY, b.y + b.h);
+      }
+      if (!isFinite(minX)) return null;
+      return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+    }
+
+    function drawSelectionOverlay(ctx, b, targetW, withHandles = true) {
+      if (!b) return;
+      const scale = targetW / REFERENCE_WIDTH;
+      ctx.save();
+      ctx.strokeStyle = '#3b82f6';
+      ctx.lineWidth = Math.max(1.2, 1.5 * scale);
+      ctx.strokeRect(b.x, b.y, b.w, b.h);
+
+      if (withHandles) {
+        const handleSize = Math.max(7, 8 * scale);
+        const corners = [
+          { x: b.x, y: b.y },
+          { x: b.x + b.w, y: b.y },
+          { x: b.x, y: b.y + b.h },
+          { x: b.x + b.w, y: b.y + b.h }
+        ];
+
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#2563eb';
+        ctx.lineWidth = Math.max(1.5, 1.8 * scale);
+        for (const c of corners) {
+          ctx.fillRect(c.x - handleSize / 2, c.y - handleSize / 2, handleSize, handleSize);
+          ctx.strokeRect(c.x - handleSize / 2, c.y - handleSize / 2, handleSize, handleSize);
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawMarqueeRect(ctx, marquee, targetW, targetH) {
+      if (!marquee) return;
+      const x = Math.min(marquee.startX, marquee.currentX) * targetW;
+      const y = Math.min(marquee.startY, marquee.currentY) * targetH;
+      const w = Math.abs(marquee.currentX - marquee.startX) * targetW;
+      const h = Math.abs(marquee.currentY - marquee.startY) * targetH;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.16)';
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = Math.max(1.25, 1.5 * (targetW / REFERENCE_WIDTH));
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+      ctx.restore();
+    }
+
+    function renderAnnotationsToContext(ctx, annotations, targetW, targetH, showInteractiveOverlays = false) {
+      ctx.clearRect(0, 0, targetW, targetH);
+
+      for (const item of annotations) {
+        if (item.type === 'pen' || item.type === 'highlighter') {
+          drawFreehandStroke(ctx, item, targetW, targetH);
+        } else if (item.type === 'rect' || item.type === 'ellipse' || item.type === 'arrow') {
+          drawShapeObject(ctx, item, targetW, targetH);
+        } else if (item.type === 'text') {
+          drawTextObject(ctx, item, targetW, targetH);
+        } else if (item.type === 'signature' || item.type === 'image') {
+          drawSignatureObject(ctx, item, targetW, targetH);
+        }
+
+        // Destaque da borracha ao passar o ponteiro
+        if (showInteractiveOverlays && state.tool === 'eraser' && item.id === state.hoveredId) {
+          const b = getObjectPixelBounds(ctx, item, targetW, targetH);
+          if (b) {
+            ctx.save();
+            ctx.fillStyle = 'rgba(244, 63, 94, 0.14)';
+            ctx.strokeStyle = '#f43f5e';
+            ctx.lineWidth = 2;
+            ctx.fillRect(b.x, b.y, b.w, b.h);
+            ctx.strokeRect(b.x, b.y, b.w, b.h);
+            ctx.restore();
+          }
+        }
+      }
+
+      // Sobreposições de seleção individual, seleção em grupo e caixa marquee verde
+      if (showInteractiveOverlays && state.tool === 'select') {
+        const selectedItems = annotations.filter((a) => state.selectedIds.includes(a.id));
+
+        if (selectedItems.length === 1) {
+          const b = getObjectPixelBounds(ctx, selectedItems[0], targetW, targetH);
+          drawSelectionOverlay(ctx, b, targetW, true);
+        } else if (selectedItems.length > 1) {
+          for (const item of selectedItems) {
+            const b = getObjectPixelBounds(ctx, item, targetW, targetH);
+            drawSelectionOverlay(ctx, b, targetW, false);
+          }
+          const groupB = getGroupPixelBounds(ctx, selectedItems, targetW, targetH);
+          if (groupB) {
+            ctx.save();
+            ctx.strokeStyle = '#64748b';
+            ctx.lineWidth = Math.max(1, 1.2 * (targetW / REFERENCE_WIDTH));
+            ctx.strokeRect(groupB.x, groupB.y, groupB.w, groupB.h);
+
+            const scale = targetW / REFERENCE_WIDTH;
+            const handleSize = Math.max(7, 8 * scale);
+            const corners = [
+              { x: groupB.x, y: groupB.y },
+              { x: groupB.x + groupB.w, y: groupB.y },
+              { x: groupB.x, y: groupB.y + groupB.h },
+              { x: groupB.x + groupB.w, y: groupB.y + groupB.h }
+            ];
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = Math.max(1.5, 1.8 * scale);
+            for (const c of corners) {
+              ctx.fillRect(c.x - handleSize / 2, c.y - handleSize / 2, handleSize, handleSize);
+              ctx.strokeRect(c.x - handleSize / 2, c.y - handleSize / 2, handleSize, handleSize);
+            }
+            ctx.restore();
+          }
+        }
+
+        if (state.marqueeBox) {
+          drawMarqueeRect(ctx, state.marqueeBox, targetW, targetH);
+        }
+      }
+    }
+
+    function redrawAnnotations() {
+      const page = getCurrentPage();
+      if (!page) return;
+
+      const list = state.draftObject
+        ? [...page.annotations, state.draftObject]
+        : page.annotations;
+
+      renderAnnotationsToContext(
+        annCtx,
+        list,
+        els.annotationCanvas.width,
+        els.annotationCanvas.height,
+        true
+      );
+    }
+
+    // =====================================================================
+    // HIT-TESTING, SELEÇÃO POR ARRASTE (MARQUEE) E REDIMENSIONAMENTO EM GRUPO
+    // =====================================================================
+    function getNormalizedCoords(clientX, clientY) {
+      const rect = els.annotationCanvas.getBoundingClientRect();
+      const x = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      const y = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+      return { x, y };
+    }
+
+    function distanceToSegment(px, py, x1, y1, x2, y2) {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+      let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+      t = Math.max(0, Math.min(1, t));
+      return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+    }
+
+    function findObjectAt(normX, normY) {
+      const page = getCurrentPage();
+      if (!page) return null;
+
+      const w = els.annotationCanvas.width;
+      const h = els.annotationCanvas.height;
+      const px = normX * w;
+      const py = normY * h;
+
+      for (let i = page.annotations.length - 1; i >= 0; i--) {
+        const item = page.annotations[i];
+
+        if (item.type === 'pen' || item.type === 'highlighter') {
+          const threshold = Math.max(12, (item.width * (w / REFERENCE_WIDTH)) / 2 + 8);
+          for (let j = 0; j < item.points.length; j++) {
+            const p1 = item.points[j];
+            if (j === 0) {
+              if (Math.hypot(px - p1.x * w, py - p1.y * h) <= threshold) return item;
+            } else {
+              const p0 = item.points[j - 1];
+              if (distanceToSegment(px, py, p0.x * w, p0.y * h, p1.x * w, p1.y * h) <= threshold) {
+                return item;
+              }
+            }
+          }
+        } else if (item.type === 'arrow') {
+          const threshold = Math.max(14, (item.width * (w / REFERENCE_WIDTH)) / 2 + 10);
+          if (distanceToSegment(px, py, item.x1 * w, item.y1 * h, item.x2 * w, item.y2 * h) <= threshold) {
+            return item;
+          }
+        } else {
+          const b = getObjectPixelBounds(annCtx, item, w, h);
+          if (b && px >= b.x - 4 && px <= b.x + b.w + 4 && py >= b.y - 4 && py <= b.y + b.h + 4) {
+            return item;
+          }
+        }
+      }
+      return null;
+    }
+
+    function getSelectionHandleAt(normX, normY) {
+      const page = getCurrentPage();
+      if (!page || state.selectedIds.length === 0) return null;
+      const selectedItems = getSelectedItems(page);
+      if (selectedItems.length === 0) return null;
+
+      const w = els.annotationCanvas.width;
+      const h = els.annotationCanvas.height;
+      const px = normX * w;
+      const py = normY * h;
+
+      const b = getGroupPixelBounds(annCtx, selectedItems, w, h);
+      if (!b) return null;
+
+      const tol = Math.max(12, 13 * (w / REFERENCE_WIDTH));
+      const handles = [
+        { name: 'resize-nw', x: b.x, y: b.y },
+        { name: 'resize-ne', x: b.x + b.w, y: b.y },
+        { name: 'resize-sw', x: b.x, y: b.y + b.h },
+        { name: 'resize-se', x: b.x + b.w, y: b.y + b.h }
+      ];
+
+      for (const hd of handles) {
+        if (Math.hypot(px - hd.x, py - hd.y) <= tol) {
+          return hd.name;
+        }
+      }
+      return null;
+    }
+
+    function isPointInsideSelectionGroup(normX, normY) {
+      const page = getCurrentPage();
+      if (!page || state.selectedIds.length === 0) return false;
+      const selectedItems = getSelectedItems(page);
+      if (selectedItems.length === 0) return false;
+
+      const w = els.annotationCanvas.width;
+      const h = els.annotationCanvas.height;
+      const px = normX * w;
+      const py = normY * h;
+      const b = getGroupPixelBounds(annCtx, selectedItems, w, h);
+      return Boolean(b && px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h);
+    }
+
+    function getObjectNormalizedBounds(ctx, item, refW = 1000, refH = 1000) {
+      if (!item) return null;
+
+      if (item.type === 'rect' || item.type === 'ellipse' || item.type === 'signature' || item.type === 'image') {
+        const minX = Math.min(item.x, item.x + item.w);
+        const minY = Math.min(item.y, item.y + item.h);
+        const maxX = Math.max(item.x, item.x + item.w);
+        const maxY = Math.max(item.y, item.y + item.h);
+        return { minX, minY, maxX, maxY };
+      }
+
+      if (item.type === 'arrow') {
+        return {
+          minX: Math.min(item.x1, item.x2),
+          minY: Math.min(item.y1, item.y2),
+          maxX: Math.max(item.x1, item.x2),
+          maxY: Math.max(item.y1, item.y2)
+        };
+      }
+
+      if (item.type === 'pen' || item.type === 'highlighter') {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const pt of item.points) {
+          if (pt.x < minX) minX = pt.x;
+          if (pt.y < minY) minY = pt.y;
+          if (pt.x > maxX) maxX = pt.x;
+          if (pt.y > maxY) maxY = pt.y;
+        }
+        return { minX, minY, maxX, maxY };
+      }
+
+      if (item.type === 'text') {
+        const m = measureTextMetrics(ctx, item, refW, refH);
+        return {
+          minX: (m.x - m.padX) / refW,
+          minY: (m.y - m.padY * 0.5) / refH,
+          maxX: (m.x - m.padX + m.width) / refW,
+          maxY: (m.y - m.padY * 0.5 + m.height) / refH
+        };
+      }
+
+      return null;
+    }
+
+    function getNormalizedGroupBounds(items) {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const item of items) {
+        const b = getObjectNormalizedBounds(annCtx, item);
+        if (!b) continue;
+        minX = Math.min(minX, b.minX);
+        minY = Math.min(minY, b.minY);
+        maxX = Math.max(maxX, b.maxX);
+        maxY = Math.max(maxY, b.maxY);
+      }
+      if (!isFinite(minX)) return null;
+      return { minX, minY, maxX, maxY };
+    }
+
+    function rectsIntersect(r1, r2) {
+      return !(
+        r2.minX > r1.maxX ||
+        r2.maxX < r1.minX ||
+        r2.minY > r1.maxY ||
+        r2.maxY < r1.minY
+      );
+    }
+
+    function updateMarqueeSelection() {
+      const page = getCurrentPage();
+      if (!page || !state.marqueeBox) return;
+
+      const selRect = {
+        minX: Math.min(state.marqueeBox.startX, state.marqueeBox.currentX),
+        minY: Math.min(state.marqueeBox.startY, state.marqueeBox.currentY),
+        maxX: Math.max(state.marqueeBox.startX, state.marqueeBox.currentX),
+        maxY: Math.max(state.marqueeBox.startY, state.marqueeBox.currentY)
+      };
+
+      const hitIds = [];
+      for (const item of page.annotations) {
+        const itemBounds = getObjectNormalizedBounds(annCtx, item);
+        if (itemBounds && rectsIntersect(selRect, itemBounds)) {
+          hitIds.push(item.id);
+        }
+      }
+
+      if (state.marqueeAdditive) {
+        const merged = new Set(state.marqueeBaseIds);
+        for (const id of hitIds) {
+          if (merged.has(id)) {
+            merged.delete(id);
+          } else {
+            merged.add(id);
+          }
+        }
+        state.selectedIds = Array.from(merged);
+      } else {
+        state.selectedIds = hitIds;
+      }
+    }
+
+    function moveAnnotationObject(item, dx, dy) {
+      if (item.type === 'pen' || item.type === 'highlighter') {
+        for (const pt of item.points) {
+          pt.x += dx;
+          pt.y += dy;
+        }
+      } else if (item.type === 'arrow') {
+        item.x1 += dx;
+        item.y1 += dy;
+        item.x2 += dx;
+        item.y2 += dy;
+      } else {
+        item.x += dx;
+        item.y += dy;
+      }
+    }
+
+    function transformItemInGroup(item, origItem, b0, b1) {
+      const bw0 = Math.max(0.0001, b0.maxX - b0.minX);
+      const bh0 = Math.max(0.0001, b0.maxY - b0.minY);
+      const bw1 = b1.maxX - b1.minX;
+      const bh1 = b1.maxY - b1.minY;
+
+      const mapX = (px) => b1.minX + ((px - b0.minX) / bw0) * bw1;
+      const mapY = (py) => b1.minY + ((py - b0.minY) / bh0) * bh1;
+
+      if (item.type === 'rect' || item.type === 'ellipse' || item.type === 'signature' || item.type === 'image') {
+        item.x = mapX(origItem.x);
+        item.y = mapY(origItem.y);
+        item.w = origItem.w * (bw1 / bw0);
+        item.h = origItem.h * (bh1 / bh0);
+      } else if (item.type === 'arrow') {
+        item.x1 = mapX(origItem.x1);
+        item.y1 = mapY(origItem.y1);
+        item.x2 = mapX(origItem.x2);
+        item.y2 = mapY(origItem.y2);
+      } else if (item.type === 'pen' || item.type === 'highlighter') {
+        item.points = origItem.points.map((pt) => ({
+          x: mapX(pt.x),
+          y: mapY(pt.y),
+          p: pt.p
+        }));
+      } else if (item.type === 'text') {
+        item.x = mapX(origItem.x);
+        item.y = mapY(origItem.y);
+        const scaleRatio = Math.max(0.3, bh1 / bh0);
+        item.fontSize = Math.max(8, Math.min(120, Math.round(origItem.fontSize * scaleRatio)));
+      }
+    }
+
+    function resizeGroupFromInitial(items, origItemsMap, b0, mode, normX, normY) {
+      const minSpan = 0.015;
+      let { minX, minY, maxX, maxY } = b0;
+
+      if (mode === 'resize-se') {
+        maxX = Math.max(minX + minSpan, normX);
+        maxY = Math.max(minY + minSpan, normY);
+      } else if (mode === 'resize-nw') {
+        minX = Math.min(maxX - minSpan, normX);
+        minY = Math.min(maxY - minSpan, normY);
+      } else if (mode === 'resize-ne') {
+        maxX = Math.max(minX + minSpan, normX);
+        minY = Math.min(maxY - minSpan, normY);
+      } else if (mode === 'resize-sw') {
+        minX = Math.min(maxX - minSpan, normX);
+        maxY = Math.max(minY + minSpan, normY);
+      }
+
+      const b1 = { minX, minY, maxX, maxY };
+      for (const item of items) {
+        const origItem = origItemsMap.get(item.id);
+        if (origItem) {
+          transformItemInGroup(item, origItem, b0, b1);
+        }
+      }
+    }
+
+    // =====================================================================
+    // EDITOR DE TEXTO FLUTUANTE (CRIAR E EDITAR POR DUPLO CLIQUE)
+    // =====================================================================
+    function openFloatingTextEditor(normX, normY, existingItem = null) {
+      const page = getCurrentPage();
+      if (!page) return;
+
+      commitFloatingText();
+
+      const cssW = parseFloat(els.pageWrapper.style.width) || 800;
+      const cssH = parseFloat(els.pageWrapper.style.height) || 1000;
+      const scaleFactor = cssW / REFERENCE_WIDTH;
+
+      const activeFontSize = existingItem ? existingItem.fontSize : state.fontSize;
+      const activeColor = existingItem ? existingItem.color : state.color;
+      const activeOpaque = existingItem ? Boolean(existingItem.opaqueBg) : state.textOpaqueBg;
+
+      const leftPx = Math.min(cssW - 160, Math.max(4, normX * cssW));
+      const topPx = Math.min(cssH - 50, Math.max(4, normY * cssH));
+
+      state.editingTextState = {
+        normX,
+        normY,
+        existingId: existingItem ? existingItem.id : null
+      };
+
+      els.floatingTextContainer.style.left = `${leftPx}px`;
+      els.floatingTextContainer.style.top = `${topPx}px`;
+      els.floatingTextContainer.classList.remove('hidden');
+
+      els.floatingTextInput.value = existingItem ? existingItem.text : '';
+      els.floatingTextInput.style.color = activeColor;
+      els.floatingTextInput.style.fontSize = `${Math.max(12, activeFontSize * scaleFactor)}px`;
+      els.floatingTextInput.style.backgroundColor = activeOpaque
+        ? '#ffffff'
+        : 'rgba(255, 255, 255, 0.92)';
+      els.floatingTextInput.style.minWidth = '150px';
+      els.floatingTextInput.style.minHeight = '34px';
+
+      setTimeout(() => {
+        els.floatingTextInput.focus();
+        els.floatingTextInput.select();
+      }, 15);
+    }
+
+    function commitFloatingText() {
+      if (!state.editingTextState) return;
+      const page = getCurrentPage();
+      const rawText = els.floatingTextInput.value.trim();
+      const { normX, normY, existingId } = state.editingTextState;
+
+      state.editingTextState = null;
+      els.floatingTextContainer.classList.add('hidden');
+      els.floatingTextInput.value = '';
+
+      if (!page) return;
+
+      if (existingId) {
+        const idx = page.annotations.findIndex((a) => a.id === existingId);
+        if (idx !== -1) {
+          pushUndoSnapshot(page);
+          if (!rawText) {
+            page.annotations.splice(idx, 1);
+            state.selectedIds = [];
+          } else {
+            page.annotations[idx].text = rawText;
+            page.annotations[idx].color = state.color;
+            page.annotations[idx].fontSize = state.fontSize;
+            page.annotations[idx].opaqueBg = state.textOpaqueBg;
+            state.selectedIds = [existingId];
+          }
+          redrawAnnotations();
+          updateToolbarStates();
+          renderSingleThumbnail(state.currentPageIndex);
+          scheduleAutoSave();
+        }
+        return;
+      }
+
+      if (!rawText) return;
+
+      pushUndoSnapshot(page);
+      const newTextObj = {
+        id: generateId('txt'),
+        type: 'text',
+        text: rawText,
+        x: normX,
+        y: normY,
+        color: state.color,
+        fontSize: state.fontSize,
+        opaqueBg: state.textOpaqueBg
+      };
+      page.annotations.push(newTextObj);
+      state.selectedIds = [newTextObj.id];
+      redrawAnnotations();
+      updateToolbarStates();
+      renderSingleThumbnail(state.currentPageIndex);
+      scheduleAutoSave();
+    }
+
+    function cancelFloatingText() {
+      state.editingTextState = null;
+      els.floatingTextContainer.classList.add('hidden');
+      els.floatingTextInput.value = '';
+    }
+
+    // =====================================================================
+    // MODAL E CARIMBO DE ASSINATURA REUTILIZÁVEL
+    // =====================================================================
+    let sigPadDrawing = false;
+    let sigPadColor = '#111827';
+    let sigHasInk = false;
+
+    function getSavedSignature() {
+      try {
+        return localStorage.getItem(STORAGE_SIGNATURE_KEY);
+      } catch {
+        return null;
+      }
+    }
+
+    function openSignatureModal() {
+      els.signatureModal.classList.remove('hidden');
+      const rect = els.signaturePadCanvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      els.signaturePadCanvas.width = Math.max(300, Math.round(rect.width * dpr));
+      els.signaturePadCanvas.height = Math.max(150, Math.round(rect.height * dpr));
+
+      sigPadCtx.clearRect(0, 0, els.signaturePadCanvas.width, els.signaturePadCanvas.height);
+      sigPadCtx.lineCap = 'round';
+      sigPadCtx.lineJoin = 'round';
+      sigHasInk = false;
+    }
+
+    function closeSignatureModal() {
+      els.signatureModal.classList.add('hidden');
+      sigPadDrawing = false;
+    }
+
+    function exportTrimmedSignatureDataUrl() {
+      const canvas = els.signaturePadCanvas;
+      const w = canvas.width;
+      const h = canvas.height;
+      const imgData = sigPadCtx.getImageData(0, 0, w, h).data;
+
+      let minX = w, minY = h, maxX = 0, maxY = 0;
+      let found = false;
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const alpha = imgData[(y * w + x) * 4 + 3];
+          if (alpha > 10) {
+            found = true;
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+
+      if (!found) return null;
+
+      const pad = 12;
+      minX = Math.max(0, minX - pad);
+      minY = Math.max(0, minY - pad);
+      maxX = Math.min(w - 1, maxX + pad);
+      maxY = Math.min(h - 1, maxY + pad);
+
+      const trimW = Math.max(10, maxX - minX + 1);
+      const trimH = Math.max(10, maxY - minY + 1);
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = trimW;
+      outCanvas.height = trimH;
+      const outCtx = outCanvas.getContext('2d');
+      outCtx.drawImage(canvas, minX, minY, trimW, trimH, 0, 0, trimW, trimH);
+
+      return {
+        dataUrl: outCanvas.toDataURL('image/png'),
+        aspectRatio: trimW / trimH
+      };
+    }
+
+    function stampSavedSignature(centerNormX = null, centerNormY = null) {
+      const page = getCurrentPage();
+      if (!page) return;
+
+      const savedDataUrl = getSavedSignature();
+      if (!savedDataUrl) {
+        openSignatureModal();
+        return;
+      }
+
+      const img = new Image();
+      img.onload = () => {
+        signatureImageCache.set(savedDataUrl, img);
+        const eff = getEffectiveDimensions(page);
+        const pageAspect = eff.width / eff.height;
+        const sigAspect = (img.naturalWidth || 240) / (img.naturalHeight || 90);
+
+        const normW = 0.28;
+        const normH = Math.min(0.25, Math.max(0.05, (normW * pageAspect) / sigAspect));
+
+        const x = centerNormX !== null
+          ? Math.min(1 - normW, Math.max(0, centerNormX - normW / 2))
+          : (1 - normW) / 2;
+        const y = centerNormY !== null
+          ? Math.min(1 - normH, Math.max(0, centerNormY - normH / 2))
+          : 0.72;
+
+        pushUndoSnapshot(page);
+        const sigObj = {
+          id: generateId('sig'),
+          type: 'signature',
+          dataUrl: savedDataUrl,
+          x,
+          y,
+          w: normW,
+          h: normH
+        };
+        page.annotations.push(sigObj);
+        setActiveTool('select');
+        state.selectedIds = [sigObj.id];
+        redrawAnnotations();
+        updateToolbarStates();
+        renderSingleThumbnail(state.currentPageIndex);
+        scheduleAutoSave();
+      };
+      img.src = savedDataUrl;
+    }
+
+    // =====================================================================
+    // INSERÇÃO DE IMAGENS SOBRE O DOCUMENTO
+    // =====================================================================
+    function openInsertImagePicker() {
+      if (!state.docType) {
+        showToast('Abra ou crie um documento antes de inserir uma imagem.', 'info');
+        return;
+      }
+      els.insertImageInput.value = '';
+      els.insertImageInput.click();
+    }
+
+    async function processInsertedImageFile(file) {
+      const page = getCurrentPage();
+      if (!page || !file) return;
+
+      const isSupported =
+        (file.type && file.type.startsWith('image/')) ||
+        /\.(png|jpe?g|webp)$/i.test(file.name || '');
+
+      if (!isSupported) {
+        showToast('Formato inválido. Escolha uma imagem PNG, JPG ou WEBP.', 'error');
+        return;
+      }
+
+      try {
+        const img = await loadImageFromBlob(file);
+        const natW = img.naturalWidth || 400;
+        const natH = img.naturalHeight || 300;
+
+        // Otimiza imagens muito grandes (acima de 1600px) preservando transparência PNG/WebP
+        const maxDim = 1600;
+        const scale = Math.min(1, maxDim / Math.max(natW, natH));
+        const outW = Math.max(1, Math.round(natW * scale));
+        const outH = Math.max(1, Math.round(natH * scale));
+
+        const offCanvas = document.createElement('canvas');
+        offCanvas.width = outW;
+        offCanvas.height = outH;
+        const offCtx = offCanvas.getContext('2d');
+        offCtx.drawImage(img, 0, 0, outW, outH);
+
+        const preserveAlpha = file.type === 'image/png' || file.type === 'image/webp';
+        const dataUrl = preserveAlpha
+          ? offCanvas.toDataURL('image/png')
+          : offCanvas.toDataURL('image/jpeg', 0.92);
+
+        insertImageObjectFromDataUrl(dataUrl, outW, outH);
+      } catch (err) {
+        console.error('Erro ao inserir imagem:', err);
+        showToast('Não foi possível carregar a imagem selecionada.', 'error');
+      }
+    }
+
+    function insertImageObjectFromDataUrl(dataUrl, naturalW, naturalH) {
+      const page = getCurrentPage();
+      if (!page || !dataUrl) return;
+
+      commitFloatingText();
+      const eff = getEffectiveDimensions(page);
+      const pageAspect = eff.width / Math.max(1, eff.height);
+      const imgAspect = naturalW / Math.max(1, naturalH);
+
+      let normW = 0.35;
+      let normH = (normW * pageAspect) / imgAspect;
+
+      if (normH > 0.45) {
+        normH = 0.45;
+        normW = (normH * imgAspect) / pageAspect;
+      }
+      normW = Math.max(0.06, Math.min(0.85, normW));
+      normH = Math.max(0.06, Math.min(0.85, normH));
+
+      const x = Math.max(0.02, (1 - normW) / 2);
+      const y = Math.max(0.02, (1 - normH) / 2);
+
+      pushUndoSnapshot(page);
+      const imgObj = {
+        id: generateId('img'),
+        type: 'image',
+        dataUrl,
+        x,
+        y,
+        w: normW,
+        h: normH
+      };
+
+      page.annotations.push(imgObj);
+      setActiveTool('select');
+      state.selectedIds = [imgObj.id];
+      redrawAnnotations();
+      updateToolbarStates();
+      renderSingleThumbnail(state.currentPageIndex);
+      scheduleAutoSave();
+      showToast('Imagem inserida! Arraste ou redimensione pelos cantos.', 'success');
+    }
+
+    // =====================================================================
+    // INTERAÇÃO COM PONTEIRO NO CANVAS (MOUSE, TOQUE, STYLUS E MARQUEE)
+    // =====================================================================
+    function handlePointerDown(e) {
+      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+      const page = getCurrentPage();
+      if (!page) return;
+
+      if (state.editingTextState) {
+        commitFloatingText();
+        return;
+      }
+
+      const { x, y } = getNormalizedCoords(e.clientX, e.clientY);
+      const pressure = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5;
+
+      if (state.tool === 'text') {
+        const hit = findObjectAt(x, y);
+        if (hit && hit.type === 'text') {
+          openFloatingTextEditor(hit.x, hit.y, hit);
+        } else {
+          openFloatingTextEditor(x, y, null);
+        }
+        return;
+      }
+
+      if (state.tool === 'signature') {
+        stampSavedSignature(x, y);
+        return;
+      }
+
+      if (state.tool === 'select') {
+        els.annotationCanvas.setPointerCapture(e.pointerId);
+
+        // 1. Verifica primeiro se clicou em uma das 4 alças de redimensionamento da seleção atual
+        if (state.selectedIds.length > 0 && !e.shiftKey) {
+          const handle = getSelectionHandleAt(x, y);
+          if (handle) {
+            const selectedItems = getSelectedItems(page);
+            const b0 = getNormalizedGroupBounds(selectedItems);
+            if (b0) {
+              state.isDrawing = true;
+              state.dragMode = handle;
+              state.dragStartPos = { x, y };
+              state.dragInitialBounds = b0;
+              state.dragInitialItemsMap = new Map(
+                selectedItems.map((it) => [it.id, cloneData(it)])
+              );
+              state.dragSnapshotSaved = false;
+              return;
+            }
+          }
+        }
+
+        // 2. Verifica se clicou diretamente sobre algum objeto
+        const hit = findObjectAt(x, y);
+        if (hit) {
+          if (e.shiftKey) {
+            if (state.selectedIds.includes(hit.id)) {
+              state.selectedIds = state.selectedIds.filter((id) => id !== hit.id);
+            } else {
+              state.selectedIds = [...state.selectedIds, hit.id];
+            }
+            redrawAnnotations();
+            updateToolbarStates();
+            return;
+          }
+
+          if (!state.selectedIds.includes(hit.id)) {
+            state.selectedIds = [hit.id];
+          }
+          state.isDrawing = true;
+          state.dragMode = 'move';
+          state.dragStartPos = { x, y };
+          state.dragSnapshotSaved = false;
+          redrawAnnotations();
+          updateToolbarStates();
+          return;
+        }
+
+        // 3. Clicou dentro da caixa delimitadora de uma seleção múltipla já existente -> arrasta todo o grupo
+        if (!e.shiftKey && state.selectedIds.length > 1 && isPointInsideSelectionGroup(x, y)) {
+          state.isDrawing = true;
+          state.dragMode = 'move';
+          state.dragStartPos = { x, y };
+          state.dragSnapshotSaved = false;
+          redrawAnnotations();
+          updateToolbarStates();
+          return;
+        }
+
+        // 4. Clicou no vazio -> inicia a seleção por arraste (caixa verde marquee)
+        state.isDrawing = true;
+        state.dragMode = 'marquee';
+        state.marqueeAdditive = Boolean(e.shiftKey);
+        state.marqueeBaseIds = e.shiftKey ? [...state.selectedIds] : [];
+        if (!e.shiftKey) {
+          state.selectedIds = [];
+        }
+        state.marqueeBox = {
+          startX: x,
+          startY: y,
+          currentX: x,
+          currentY: y
+        };
+        redrawAnnotations();
+        updateToolbarStates();
+        return;
+      }
+
+      if (state.tool === 'eraser') {
+        els.annotationCanvas.setPointerCapture(e.pointerId);
+        state.isDrawing = true;
+        const hit = findObjectAt(x, y);
+        if (hit) {
+          pushUndoSnapshot(page);
+          page.annotations = page.annotations.filter((a) => a.id !== hit.id);
+          state.selectedIds = state.selectedIds.filter((id) => id !== hit.id);
+          state.hoveredId = null;
+          redrawAnnotations();
+          updateToolbarStates();
+          renderSingleThumbnail(state.currentPageIndex);
+          scheduleAutoSave();
+        }
+        return;
+      }
+
+      // Desenho livre ou formas geométricas
+      els.annotationCanvas.setPointerCapture(e.pointerId);
+      state.isDrawing = true;
+      state.selectedIds = [];
+      updateToolbarStates();
+
+      if (state.tool === 'pen' || state.tool === 'highlighter') {
+        state.draftObject = {
+          id: generateId(state.tool === 'pen' ? 'pen' : 'hl'),
+          type: state.tool,
+          color: state.color,
+          width: state.tool === 'highlighter' ? Math.max(14, state.strokeWidth * 3.5) : state.strokeWidth,
+          points: [{ x, y, p: pressure }]
+        };
+      } else if (state.tool === 'rect' || state.tool === 'ellipse') {
+        state.draftObject = {
+          id: generateId(state.tool),
+          type: state.tool,
+          color: state.color,
+          width: state.strokeWidth,
+          x,
+          y,
+          w: 0,
+          h: 0
+        };
+      } else if (state.tool === 'arrow') {
+        state.draftObject = {
+          id: generateId('arrow'),
+          type: 'arrow',
+          color: state.color,
+          width: state.strokeWidth,
+          x1: x,
+          y1: y,
+          x2: x,
+          y2: y
+        };
+      }
+
+      redrawAnnotations();
+    }
+
+    function handlePointerMove(e) {
+      const page = getCurrentPage();
+      if (!page) return;
+
+      const { x, y } = getNormalizedCoords(e.clientX, e.clientY);
+
+      if (state.tool === 'eraser' && !state.isDrawing) {
+        const hit = findObjectAt(x, y);
+        const newHover = hit ? hit.id : null;
+        if (newHover !== state.hoveredId) {
+          state.hoveredId = newHover;
+          redrawAnnotations();
+        }
+        return;
+      }
+
+      if (state.tool === 'select' && !state.isDrawing) {
+        const handle = getSelectionHandleAt(x, y);
+        if (handle === 'resize-nw' || handle === 'resize-se') {
+          els.annotationCanvas.style.cursor = 'nwse-resize';
+        } else if (handle === 'resize-ne' || handle === 'resize-sw') {
+          els.annotationCanvas.style.cursor = 'nesw-resize';
+        } else if (findObjectAt(x, y) || (state.selectedIds.length > 1 && isPointInsideSelectionGroup(x, y))) {
+          els.annotationCanvas.style.cursor = 'move';
+        } else {
+          els.annotationCanvas.style.cursor = 'default';
+        }
+        return;
+      }
+
+      if (!state.isDrawing) return;
+
+      if (state.tool === 'select' && state.dragMode === 'marquee' && state.marqueeBox) {
+        state.marqueeBox.currentX = x;
+        state.marqueeBox.currentY = y;
+        updateMarqueeSelection();
+        redrawAnnotations();
+        updateToolbarStates();
+        return;
+      }
+
+      if (state.tool === 'select' && state.selectedIds.length > 0) {
+        const selectedItems = getSelectedItems(page);
+        if (selectedItems.length === 0) return;
+
+        if (!state.dragSnapshotSaved) {
+          pushUndoSnapshot(page);
+          state.dragSnapshotSaved = true;
+        }
+
+        if (state.dragMode === 'move') {
+          const dx = x - state.dragStartPos.x;
+          const dy = y - state.dragStartPos.y;
+          for (const item of selectedItems) {
+            moveAnnotationObject(item, dx, dy);
+          }
+          state.dragStartPos = { x, y };
+        } else if (state.dragMode && state.dragMode.startsWith('resize-') && state.dragInitialBounds) {
+          resizeGroupFromInitial(
+            selectedItems,
+            state.dragInitialItemsMap,
+            state.dragInitialBounds,
+            state.dragMode,
+            x,
+            y
+          );
+        }
+        redrawAnnotations();
+        return;
+      }
+
+      if (state.tool === 'eraser') {
+        const hit = findObjectAt(x, y);
+        if (hit) {
+          pushUndoSnapshot(page);
+          page.annotations = page.annotations.filter((a) => a.id !== hit.id);
+          state.selectedIds = state.selectedIds.filter((id) => id !== hit.id);
+          redrawAnnotations();
+          updateToolbarStates();
+          renderSingleThumbnail(state.currentPageIndex);
+          scheduleAutoSave();
+        }
+        return;
+      }
+
+      if (!state.draftObject) return;
+
+      if (state.draftObject.type === 'pen' || state.draftObject.type === 'highlighter') {
+        const pressure = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5;
+        state.draftObject.points.push({ x, y, p: pressure });
+      } else if (state.draftObject.type === 'rect' || state.draftObject.type === 'ellipse') {
+        state.draftObject.w = x - state.draftObject.x;
+        state.draftObject.h = y - state.draftObject.y;
+      } else if (state.draftObject.type === 'arrow') {
+        state.draftObject.x2 = x;
+        state.draftObject.y2 = y;
+      }
+
+      redrawAnnotations();
+    }
+
+    function handlePointerUp(e) {
+      if (!state.isDrawing) return;
+      const page = getCurrentPage();
+
+      if (e && e.pointerId !== undefined && els.annotationCanvas.hasPointerCapture(e.pointerId)) {
+        els.annotationCanvas.releasePointerCapture(e.pointerId);
+      }
+
+      if (state.tool === 'select') {
+        const wasMarquee = state.dragMode === 'marquee';
+        const hadMutation = state.dragSnapshotSaved;
+        state.isDrawing = false;
+        state.dragMode = null;
+        state.marqueeBox = null;
+        state.marqueeAdditive = false;
+        state.marqueeBaseIds = [];
+        state.dragInitialBounds = null;
+        state.dragInitialItemsMap = null;
+        state.dragSnapshotSaved = false;
+        redrawAnnotations();
+        updateToolbarStates();
+        if (hadMutation) {
+          renderSingleThumbnail(state.currentPageIndex);
+          scheduleAutoSave();
+        } else if (wasMarquee && state.selectedIds.length > 1) {
+          showToast(`${state.selectedIds.length} itens selecionados em grupo.`, 'info');
+        }
+        return;
+      }
+
+      state.isDrawing = false;
+
+      if (page && state.draftObject) {
+        const d = state.draftObject;
+        let isValid = true;
+
+        if ((d.type === 'rect' || d.type === 'ellipse') && Math.abs(d.w) < 0.005 && Math.abs(d.h) < 0.005) {
+          isValid = false;
+        } else if (d.type === 'arrow' && Math.hypot(d.x2 - d.x1, d.y2 - d.y1) < 0.01) {
+          isValid = false;
+        }
+
+        if (isValid) {
+          if (d.type === 'rect' || d.type === 'ellipse') {
+            if (d.w < 0) { d.x += d.w; d.w = Math.abs(d.w); }
+            if (d.h < 0) { d.y += d.h; d.h = Math.abs(d.h); }
+          }
+          pushUndoSnapshot(page);
+          page.annotations.push(d);
+          renderSingleThumbnail(state.currentPageIndex);
+          scheduleAutoSave();
+        }
+      }
+
+      state.draftObject = null;
+      redrawAnnotations();
+      updateToolbarStates();
+    }
+
+    // =====================================================================
+    // DUPLICAR, COPIAR/COLAR E ORDENAR CAMADAS DE OBJETOS
+    // =====================================================================
+    function offsetClonedObject(obj, delta = 0.025) {
+      obj.id = generateId(obj.type);
+      if (obj.type === 'rect' || obj.type === 'ellipse' || obj.type === 'signature' || obj.type === 'image' || obj.type === 'text') {
+        obj.x = Math.min(0.92, obj.x + delta);
+        obj.y = Math.min(0.92, obj.y + delta);
+      } else if (obj.type === 'arrow') {
+        obj.x1 = Math.min(0.95, obj.x1 + delta);
+        obj.y1 = Math.min(0.95, obj.y1 + delta);
+        obj.x2 = Math.min(0.95, obj.x2 + delta);
+        obj.y2 = Math.min(0.95, obj.y2 + delta);
+      } else if (obj.type === 'pen' || obj.type === 'highlighter') {
+        obj.points = obj.points.map((pt) => ({
+          x: Math.min(0.98, pt.x + delta),
+          y: Math.min(0.98, pt.y + delta),
+          p: pt.p
+        }));
+      }
+      return obj;
+    }
+
+    function duplicateSelectedObject() {
+      const page = getCurrentPage();
+      if (!page || state.selectedIds.length === 0) return;
+      const items = getSelectedItems(page);
+      if (items.length === 0) return;
+
+      pushUndoSnapshot(page);
+      const newIds = [];
+      for (const item of items) {
+        const cloned = offsetClonedObject(cloneData(item), 0.025);
+        page.annotations.push(cloned);
+        newIds.push(cloned.id);
+      }
+      state.selectedIds = newIds;
+      setActiveTool('select');
+      redrawAnnotations();
+      updateToolbarStates();
+      renderSingleThumbnail(state.currentPageIndex);
+      scheduleAutoSave();
+      showToast(
+        newIds.length > 1 ? `${newIds.length} objetos duplicados.` : 'Objeto duplicado.',
+        'info'
+      );
+    }
+
+    function copySelectedToClipboard() {
+      const page = getCurrentPage();
+      if (!page || state.selectedIds.length === 0) return false;
+      const items = getSelectedItems(page);
+      if (items.length === 0) return false;
+
+      state.clipboardObjects = items.map((it) => cloneData(it));
+      showToast(
+        items.length > 1 ? `${items.length} objetos copiados.` : 'Objeto copiado.',
+        'info'
+      );
+      return true;
+    }
+
+    function pasteFromClipboard() {
+      const page = getCurrentPage();
+      if (!page || !state.clipboardObjects || state.clipboardObjects.length === 0) return false;
+
+      pushUndoSnapshot(page);
+      const newIds = [];
+      for (const clipItem of state.clipboardObjects) {
+        const cloned = offsetClonedObject(cloneData(clipItem), 0.03);
+        page.annotations.push(cloned);
+        newIds.push(cloned.id);
+      }
+      state.clipboardObjects = state.clipboardObjects.map((it) => offsetClonedObject(cloneData(it), 0.03));
+      state.selectedIds = newIds;
+      setActiveTool('select');
+      redrawAnnotations();
+      updateToolbarStates();
+      renderSingleThumbnail(state.currentPageIndex);
+      scheduleAutoSave();
+      showToast(
+        newIds.length > 1 ? `${newIds.length} objetos colados.` : 'Objeto colado.',
+        'info'
+      );
+      return true;
+    }
+
+    function bringSelectedToFront() {
+      const page = getCurrentPage();
+      if (!page || state.selectedIds.length === 0) return;
+
+      const selectedSet = new Set(state.selectedIds);
+      const unselected = page.annotations.filter((a) => !selectedSet.has(a.id));
+      const selected = page.annotations.filter((a) => selectedSet.has(a.id));
+      if (selected.length === 0) return;
+
+      pushUndoSnapshot(page);
+      page.annotations = [...unselected, ...selected];
+      redrawAnnotations();
+      renderSingleThumbnail(state.currentPageIndex);
+      scheduleAutoSave();
+      showToast('Seleção trazida para a frente.', 'info');
+    }
+
+    function sendSelectedToBack() {
+      const page = getCurrentPage();
+      if (!page || state.selectedIds.length === 0) return;
+
+      const selectedSet = new Set(state.selectedIds);
+      const selected = page.annotations.filter((a) => selectedSet.has(a.id));
+      const unselected = page.annotations.filter((a) => !selectedSet.has(a.id));
+      if (selected.length === 0) return;
+
+      pushUndoSnapshot(page);
+      page.annotations = [...selected, ...unselected];
+      redrawAnnotations();
+      renderSingleThumbnail(state.currentPageIndex);
+      scheduleAutoSave();
+      showToast('Seleção enviada para trás.', 'info');
+    }
+
+    // =====================================================================
+    // EXPORTAÇÃO AVANÇADA (TEXTO NATIVO NO PDF, SALVAR DIRETO E SALVAR COMO)
+    // =====================================================================
+    function hexToRgbNorm(hex) {
+      const clean = (hex || '#111827').replace('#', '');
+      const full = clean.length === 3
+        ? clean.split('').map((c) => c + c).join('')
+        : clean.padEnd(6, '0');
+      const num = parseInt(full, 16);
+      return {
+        r: ((num >> 16) & 255) / 255,
+        g: ((num >> 8) & 255) / 255,
+        b: (num & 255) / 255
+      };
+    }
+
+    function canEncodeWinAnsi(text) {
+      for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        if (code === 10 || code === 13 || code === 9) continue;
+        if (code < 32 || (code > 126 && code < 160) || code > 255) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function mapVisualNormToPdfPoint(nx, ny, pdfW, pdfH, totalRot) {
+      const rot = ((totalRot % 360) + 360) % 360;
+      if (rot === 90) {
+        return { x: ny * pdfW, y: nx * pdfH };
+      }
+      if (rot === 180) {
+        return { x: (1 - nx) * pdfW, y: ny * pdfH };
+      }
+      if (rot === 270) {
+        return { x: (1 - ny) * pdfW, y: (1 - nx) * pdfH };
+      }
+      return { x: nx * pdfW, y: (1 - ny) * pdfH };
+    }
+
+    async function buildMergedPageDataUrl(page, mimeType = 'image/png') {
+      const eff = getEffectiveDimensions(page);
+      const scale = Math.max(1.5, Math.min(2.5, 1600 / eff.width));
+      const outW = Math.round(eff.width * scale);
+      const outH = Math.round(eff.height * scale);
+
+      const mergedCanvas = document.createElement('canvas');
+      await renderPageSourceToCanvas(page, mergedCanvas, outW, outH);
+
+      const mCtx = mergedCanvas.getContext('2d');
+      const overlayCanvas = document.createElement('canvas');
+      overlayCanvas.width = outW;
+      overlayCanvas.height = outH;
+      const oCtx = overlayCanvas.getContext('2d');
+
+      renderAnnotationsToContext(oCtx, page.annotations, outW, outH, false);
+      mCtx.drawImage(overlayCanvas, 0, 0);
+
+      const safeMime = mimeType === 'image/jpeg' || mimeType === 'image/webp' ? mimeType : 'image/png';
+      return {
+        dataUrl: mergedCanvas.toDataURL(safeMime, 0.94),
+        mimeType: safeMime
+      };
+    }
+
+    async function generateFinalPdfBytes() {
+      const { PDFDocument, StandardFonts, rgb, degrees } = PDFLib;
+
+      let sourcePdf = null;
+      if (state.docType === 'pdf' && state.pdfOriginalBytes) {
+        sourcePdf = await PDFDocument.load(state.pdfOriginalBytes);
+      }
+
+      const outPdf = await PDFDocument.create();
+      const helveticaBold = await outPdf.embedFont(StandardFonts.HelveticaBold);
+
+      for (let i = 0; i < state.pages.length; i++) {
+        const pageDesc = state.pages[i];
+        const eff = getEffectiveDimensions(pageDesc);
+        let pdfPage;
+
+        if (pageDesc.sourceType === 'pdf' && sourcePdf) {
+          const [copiedPage] = await outPdf.copyPages(sourcePdf, [pageDesc.pdfPageIndex - 1]);
+          const currentRot = copiedPage.getRotation().angle || 0;
+          copiedPage.setRotation(degrees((currentRot + (pageDesc.rotation || 0)) % 360));
+          pdfPage = outPdf.addPage(copiedPage);
+        } else if (pageDesc.sourceType === 'image' && state.bgImage) {
+          pdfPage = outPdf.addPage([eff.width, eff.height]);
+          const bgOnlyCanvas = document.createElement('canvas');
+          await renderPageSourceToCanvas(pageDesc, bgOnlyCanvas, eff.width, eff.height);
+          const bgPngUrl = bgOnlyCanvas.toDataURL('image/png');
+          const embeddedBg = await outPdf.embedPng(bgPngUrl);
+          pdfPage.drawImage(embeddedBg, {
+            x: 0,
+            y: 0,
+            width: eff.width,
+            height: eff.height
+          });
+        } else {
+          pdfPage = outPdf.addPage([eff.width, eff.height]);
+        }
+
+        const nativeTexts = [];
+        const rasterAnnotations = [];
+
+        for (const item of pageDesc.annotations) {
+          if (item.type === 'text' && canEncodeWinAnsi(item.text || '')) {
+            nativeTexts.push(item);
+          } else {
+            rasterAnnotations.push(item);
+          }
+        }
+
+        if (rasterAnnotations.length > 0) {
+          const rasterScale = 2;
+          const outW = Math.round(eff.width * rasterScale);
+          const outH = Math.round(eff.height * rasterScale);
+
+          const overlayCanvas = document.createElement('canvas');
+          overlayCanvas.width = outW;
+          overlayCanvas.height = outH;
+          const oCtx = overlayCanvas.getContext('2d');
+          renderAnnotationsToContext(oCtx, rasterAnnotations, outW, outH, false);
+
+          const pngDataUrl = overlayCanvas.toDataURL('image/png');
+          const pngImage = await outPdf.embedPng(pngDataUrl);
+
+          const { width: pdfW, height: pdfH } = pdfPage.getSize();
+          const totalRot = ((pdfPage.getRotation().angle || 0) % 360 + 360) % 360;
+
+          if (totalRot === 90) {
+            pdfPage.drawImage(pngImage, { x: pdfW, y: 0, width: pdfH, height: pdfW, rotate: degrees(90) });
+          } else if (totalRot === 180) {
+            pdfPage.drawImage(pngImage, { x: pdfW, y: pdfH, width: pdfW, height: pdfH, rotate: degrees(180) });
+          } else if (totalRot === 270) {
+            pdfPage.drawImage(pngImage, { x: 0, y: pdfH, width: pdfH, height: pdfW, rotate: degrees(270) });
+          } else {
+            pdfPage.drawImage(pngImage, { x: 0, y: 0, width: pdfW, height: pdfH });
+          }
+        }
+
+        if (nativeTexts.length > 0) {
+          const { width: pdfW, height: pdfH } = pdfPage.getSize();
+          const totalRot = ((pdfPage.getRotation().angle || 0) % 360 + 360) % 360;
+          const scaleFactor = eff.width / REFERENCE_WIDTH;
+
+          for (const txtItem of nativeTexts) {
+            const fontSizePt = Math.max(8, txtItem.fontSize * scaleFactor);
+            const lineHeightPt = fontSizePt * 1.25;
+            const lines = (txtItem.text || '').split('\n');
+            const colorNorm = hexToRgbNorm(txtItem.color);
+
+            if (txtItem.opaqueBg) {
+              let maxTextW = 0;
+              for (const line of lines) {
+                const lw = helveticaBold.widthOfTextAtSize(line || ' ', fontSizePt);
+                if (lw > maxTextW) maxTextW = lw;
+              }
+              const padXPt = 6 * scaleFactor;
+              const padYPt = 4 * scaleFactor;
+              const boxWPt = maxTextW + padXPt * 2;
+              const boxHPt = lines.length * lineHeightPt + padYPt;
+
+              const normBoxX = txtItem.x - padXPt / eff.width;
+              const normBoxY = txtItem.y - (padYPt * 0.5) / eff.height + boxHPt / eff.height;
+              const boxOrigin = mapVisualNormToPdfPoint(normBoxX, normBoxY, pdfW, pdfH, totalRot);
+
+              pdfPage.drawRectangle({
+                x: boxOrigin.x,
+                y: boxOrigin.y,
+                width: boxWPt,
+                height: boxHPt,
+                color: rgb(1, 1, 1),
+                rotate: degrees(totalRot)
+              });
+            }
+
+            lines.forEach((line, lineIdx) => {
+              const baselineNormY = txtItem.y + ((lineIdx + 0.85) * lineHeightPt) / eff.height;
+              const ptOrigin = mapVisualNormToPdfPoint(txtItem.x, baselineNormY, pdfW, pdfH, totalRot);
+
+              pdfPage.drawText(line, {
+                x: ptOrigin.x,
+                y: ptOrigin.y,
+                size: fontSizePt,
+                font: helveticaBold,
+                color: rgb(colorNorm.r, colorNorm.g, colorNorm.b),
+                rotate: degrees(totalRot)
+              });
+            });
+          }
+        }
+      }
+
+      return await outPdf.save();
+    }
+
+    function downloadBytesOrDataUrl(payload, filename, mimeType = 'application/octet-stream') {
+      const link = document.createElement('a');
+      let objectUrl = null;
+
+      if (typeof payload === 'string') {
+        link.href = payload;
+      } else {
+        const blob = new Blob([payload], { type: mimeType });
+        objectUrl = URL.createObjectURL(blob);
+        link.href = objectUrl;
+      }
+
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      if (objectUrl) {
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      }
+    }
+
+    async function writeBlobToFileHandle(handle, blob) {
+      if (typeof handle.queryPermission === 'function') {
+        const perm = await handle.queryPermission({ mode: 'readwrite' });
+        if (perm !== 'granted') {
+          const req = await handle.requestPermission({ mode: 'readwrite' });
+          if (req !== 'granted') {
+            throw new Error('Permissão de gravação negada pelo usuário.');
+          }
+        }
+      }
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+    }
+
+    async function saveDirect() {
+      if (!state.docType) return;
+      commitFloatingText();
+
+      const hasMultiPageOrPdf = state.docType === 'pdf' || state.docType === 'blank' || state.pages.length > 1;
+      setLoading(true, state.fileHandle ? 'Salvando alterações no arquivo original...' : 'Preparando arquivo...');
+
+      try {
+        if (hasMultiPageOrPdf) {
+          const pdfBytes = await generateFinalPdfBytes();
+          const pdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });
+
+          if (state.fileHandle && state.docType === 'pdf') {
+            await writeBlobToFileHandle(state.fileHandle, pdfBlob);
+            state.originalFileBuffer = pdfBytes.buffer.slice(0);
+            state.pdfOriginalBytes = new Uint8Array(pdfBytes.slice(0));
+            scheduleAutoSave();
+            showToast(`Alterações salvas diretamente em "${state.displayFileName}"!`, 'success');
+          } else {
+            downloadBytesOrDataUrl(pdfBytes, `${state.fileName}_editado.pdf`, 'application/pdf');
+            showToast('PDF salvo com textos nativos selecionáveis!', 'success');
+          }
+        } else {
+          const page = getCurrentPage();
+          const targetMime = state.mimeType === 'image/jpeg' || state.mimeType === 'image/webp'
+            ? state.mimeType
+            : 'image/png';
+          const { dataUrl } = await buildMergedPageDataUrl(page, targetMime);
+
+          if (state.fileHandle && state.docType === 'image') {
+            const res = await fetch(dataUrl);
+            const imgBlob = await res.blob();
+            await writeBlobToFileHandle(state.fileHandle, imgBlob);
+            state.originalFileBuffer = await imgBlob.arrayBuffer();
+            scheduleAutoSave();
+            showToast(`Alterações salvas diretamente em "${state.displayFileName}"!`, 'success');
+          } else {
+            const ext = targetMime === 'image/jpeg' ? 'jpg' : targetMime === 'image/webp' ? 'webp' : 'png';
+            downloadBytesOrDataUrl(dataUrl, `${state.fileName}_editado.${ext}`);
+            showToast('Imagem salva em alta resolução!', 'success');
+          }
+        }
+      } catch (err) {
+        console.error('Erro ao salvar:', err);
+        showToast(err.message || 'Erro ao salvar o arquivo.', 'error');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    function openSaveAsModal() {
+      if (!state.docType) return;
+      commitFloatingText();
+
+      els.saveAsFileNameInput.value = `${state.fileName}_editado`;
+      const pdfRadio = document.querySelector('input[name="saveAsFormat"][value="pdf"]');
+      if (pdfRadio) pdfRadio.checked = true;
+      updateSaveAsFormatCards();
+      els.saveAsModal.classList.remove('hidden');
+      setTimeout(() => {
+        els.saveAsFileNameInput.focus();
+        els.saveAsFileNameInput.select();
+      }, 20);
+    }
+
+    function updateSaveAsFormatCards() {
+      const selected = document.querySelector('input[name="saveAsFormat"]:checked')?.value || 'pdf';
+      document.querySelectorAll('.save-format-option').forEach((label) => {
+        const input = label.querySelector('input[name="saveAsFormat"]');
+        if (input && input.value === selected) {
+          label.classList.add('border-indigo-600', 'bg-indigo-50/40');
+          label.classList.remove('border-slate-200');
+        } else {
+          label.classList.remove('border-indigo-600', 'bg-indigo-50/40');
+          label.classList.add('border-slate-200');
+        }
+      });
+    }
+
+    async function executeSaveAs() {
+      if (!state.docType) return;
+      const rawName = (els.saveAsFileNameInput.value || `${state.fileName}_editado`)
+        .trim()
+        .replace(/\.(pdf|png|jpe?g|webp)$/i, '') || 'documento_editado';
+      const format = document.querySelector('input[name="saveAsFormat"]:checked')?.value || 'pdf';
+
+      els.saveAsModal.classList.add('hidden');
+      setLoading(true, format === 'pdf' ? 'Gerando PDF com textos nativos...' : 'Exportando imagem PNG...');
+
+      try {
+        if (format === 'pdf') {
+          const pdfBytes = await generateFinalPdfBytes();
+          const finalName = `${rawName}.pdf`;
+
+          if (typeof window.showSaveFilePicker === 'function') {
+            try {
+              const newHandle = await window.showSaveFilePicker({
+                suggestedName: finalName,
+                types: [{ description: 'Documento PDF', accept: { 'application/pdf': ['.pdf'] } }]
+              });
+              await writeBlobToFileHandle(newHandle, new Blob([pdfBytes], { type: 'application/pdf' }));
+              showToast(`PDF salvo como "${newHandle.name}"!`, 'success');
+              return;
+            } catch (pickerErr) {
+              if (pickerErr && pickerErr.name === 'AbortError') return;
+            }
+          }
+
+          downloadBytesOrDataUrl(pdfBytes, finalName, 'application/pdf');
+          showToast(`PDF "${finalName}" exportado com sucesso!`, 'success');
+        } else {
+          const page = getCurrentPage();
+          const { dataUrl } = await buildMergedPageDataUrl(page, 'image/png');
+          const finalName = `${rawName}.png`;
+
+          if (typeof window.showSaveFilePicker === 'function') {
+            try {
+              const newHandle = await window.showSaveFilePicker({
+                suggestedName: finalName,
+                types: [{ description: 'Imagem PNG', accept: { 'image/png': ['.png'] } }]
+              });
+              const res = await fetch(dataUrl);
+              await writeBlobToFileHandle(newHandle, await res.blob());
+              showToast(`Imagem salva como "${newHandle.name}"!`, 'success');
+              return;
+            } catch (pickerErr) {
+              if (pickerErr && pickerErr.name === 'AbortError') return;
+            }
+          }
+
+          downloadBytesOrDataUrl(dataUrl, finalName);
+          showToast(`Imagem "${finalName}" exportada com sucesso!`, 'success');
+        }
+      } catch (err) {
+        console.error('Erro em Salvar como:', err);
+        showToast('Erro ao exportar o arquivo.', 'error');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    // =====================================================================
+    // TROCA DE FERRAMENTAS, CORES E PROPRIEDADES
+    // =====================================================================
+    function setActiveTool(toolName) {
+      commitFloatingText();
+      state.tool = toolName;
+      state.hoveredId = null;
+
+      if (toolName !== 'select') {
+        state.selectedIds = [];
+      }
+
+      els.toolBtns.forEach((btn) => {
+        const isCurrent = btn.dataset.tool === toolName;
+        if (isCurrent) {
+          btn.classList.add('bg-indigo-600', 'text-white', 'shadow-xs');
+          btn.classList.remove('text-slate-600', 'hover:bg-slate-100');
+        } else {
+          btn.classList.remove('bg-indigo-600', 'text-white', 'shadow-xs');
+          btn.classList.add('text-slate-600', 'hover:bg-slate-100');
+        }
+      });
+
+      const cursors = {
+        select: 'default',
+        pen: 'crosshair',
+        highlighter: 'crosshair',
+        arrow: 'crosshair',
+        rect: 'crosshair',
+        ellipse: 'crosshair',
+        text: 'text',
+        signature: 'copy',
+        eraser: 'cell'
+      };
+      els.annotationCanvas.style.cursor = cursors[toolName] || 'crosshair';
+
+      if (toolName === 'highlighter' && state.color === '#111827') {
+        setActiveColor('#facc15');
+      }
+
+      if (toolName === 'signature' && !getSavedSignature()) {
+        openSignatureModal();
+      }
+
+      redrawAnnotations();
+      updateToolbarStates();
+    }
+
+    function setActiveColor(hexColor) {
+      state.color = hexColor;
+      els.customColorPicker.value = hexColor;
+
+      els.colorSwatches.forEach((swatch) => {
+        if (swatch.dataset.color.toLowerCase() === hexColor.toLowerCase()) {
+          swatch.classList.add('ring-2', 'ring-indigo-600', 'scale-110');
+          swatch.classList.remove('ring-1', 'ring-slate-300');
+        } else {
+          swatch.classList.remove('ring-2', 'ring-indigo-600', 'scale-110');
+          swatch.classList.add('ring-1', 'ring-slate-300');
+        }
+      });
+
+      if (state.editingTextState) {
+        els.floatingTextInput.style.color = hexColor;
+      } else if (state.selectedIds.length > 0) {
+        const page = getCurrentPage();
+        const items = getSelectedItems(page).filter((a) => a.type !== 'signature' && a.type !== 'image');
+        if (items.length > 0) {
+          pushUndoSnapshot(page);
+          for (const item of items) {
+            item.color = hexColor;
+          }
+          redrawAnnotations();
+          renderSingleThumbnail(state.currentPageIndex);
+          scheduleAutoSave();
+        }
+      }
+    }
+
+    // =====================================================================
+    // EVENT LISTENERS DA INTERFACE E ATALHOS DE TECLADO
+    // =====================================================================
+    els.btnOpenFile.addEventListener('click', triggerOpenFileDialog);
+    els.btnEmptyOpen.addEventListener('click', triggerOpenFileDialog);
+    els.fileInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        handleFileLoad(e.target.files[0], null);
+      }
+    });
+
+    els.btnNewBlank.addEventListener('click', createBlankDocument);
+    els.btnEmptyBlank.addEventListener('click', createBlankDocument);
+    els.btnSaveDirect.addEventListener('click', saveDirect);
+    els.btnSaveAs.addEventListener('click', openSaveAsModal);
+
+    els.btnClearSession.addEventListener('click', () => {
+      openConfirmModal(
+        'Limpar sessão salva?',
+        'O documento atual e o rascunho salvo automaticamente no navegador serão apagados.',
+        async () => {
+          await clearSessionFromIndexedDB();
+          resetApplicationToEmptyState();
+          showToast('Sessão salva removida com sucesso.', 'info');
+        }
+      );
+    });
+
+    // Modal Salvar Como
+    els.btnCloseSaveAsModal.addEventListener('click', () => els.saveAsModal.classList.add('hidden'));
+    els.btnCancelSaveAs.addEventListener('click', () => els.saveAsModal.classList.add('hidden'));
+    els.btnConfirmSaveAs.addEventListener('click', executeSaveAs);
+    document.querySelectorAll('input[name="saveAsFormat"]').forEach((radio) => {
+      radio.addEventListener('change', updateSaveAsFormatCards);
+    });
+    els.saveAsFileNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        executeSaveAs();
+      }
+    });
+
+    // Painel de Miniaturas
+    els.btnToggleThumbnails.addEventListener('click', () => {
+      state.thumbnailsOpen = !state.thumbnailsOpen;
+      els.thumbnailsSidebar.classList.toggle('hidden', !state.thumbnailsOpen);
+    });
+    els.btnCloseThumbnails.addEventListener('click', () => {
+      state.thumbnailsOpen = false;
+      els.thumbnailsSidebar.classList.add('hidden');
+    });
+    els.btnAddBlankPage.addEventListener('click', async () => {
+      if (!state.docType) return;
+      commitFloatingText();
+      state.pages.push(createBlankA4PageDescriptor());
+      state.currentPageIndex = state.pages.length - 1;
+      state.selectedIds = [];
+      await renderCurrentPage(false);
+      await renderAllThumbnails();
+      scheduleAutoSave();
+      showToast('Nova página A4 em branco adicionada.', 'success');
+    });
+
+    // Ferramentas e Propriedades
+    els.toolBtns.forEach((btn) => {
+      btn.addEventListener('click', () => setActiveTool(btn.dataset.tool));
+    });
+
+    els.colorSwatches.forEach((swatch) => {
+      swatch.addEventListener('click', () => setActiveColor(swatch.dataset.color));
+    });
+    els.customColorPicker.addEventListener('input', (e) => setActiveColor(e.target.value));
+
+    els.strokeWidthSlider.addEventListener('input', (e) => {
+      state.strokeWidth = Number(e.target.value);
+      els.strokeWidthLabel.textContent = `${state.strokeWidth}px`;
+
+      if (state.selectedIds.length > 0) {
+        const page = getCurrentPage();
+        const items = getSelectedItems(page).filter((a) => 'width' in a);
+        if (items.length > 0) {
+          for (const item of items) {
+            item.width = item.type === 'highlighter' ? Math.max(14, state.strokeWidth * 3.5) : state.strokeWidth;
+          }
+          redrawAnnotations();
+          scheduleAutoSave();
+        }
+      }
+    });
+
+    els.fontSizeSelect.addEventListener('change', (e) => {
+      state.fontSize = Number(e.target.value);
+      if (state.editingTextState) {
+        const cssW = parseFloat(els.pageWrapper.style.width) || 800;
+        els.floatingTextInput.style.fontSize = `${Math.max(12, state.fontSize * (cssW / REFERENCE_WIDTH))}px`;
+      } else if (state.selectedIds.length > 0) {
+        const page = getCurrentPage();
+        const textItems = getSelectedItems(page).filter((a) => a.type === 'text');
+        if (textItems.length > 0) {
+          pushUndoSnapshot(page);
+          for (const item of textItems) {
+            item.fontSize = state.fontSize;
+          }
+          redrawAnnotations();
+          renderSingleThumbnail(state.currentPageIndex);
+          scheduleAutoSave();
+        }
+      }
+    });
+
+    els.chkTextOpaqueBg.addEventListener('change', (e) => {
+      state.textOpaqueBg = e.target.checked;
+      if (state.editingTextState) {
+        els.floatingTextInput.style.backgroundColor = state.textOpaqueBg
+          ? '#ffffff'
+          : 'rgba(255, 255, 255, 0.92)';
+      } else if (state.selectedIds.length > 0) {
+        const page = getCurrentPage();
+        const textItems = getSelectedItems(page).filter((a) => a.type === 'text');
+        if (textItems.length > 0) {
+          pushUndoSnapshot(page);
+          for (const item of textItems) {
+            item.opaqueBg = state.textOpaqueBg;
+          }
+          redrawAnnotations();
+          renderSingleThumbnail(state.currentPageIndex);
+          scheduleAutoSave();
+        }
+      }
+    });
+
+    // Ações contextuais de objeto, assinatura e inserção de imagens
+    els.btnDuplicateObj.addEventListener('click', duplicateSelectedObject);
+    els.btnBringFront.addEventListener('click', bringSelectedToFront);
+    els.btnSendBack.addEventListener('click', sendSelectedToBack);
+    els.btnStampSavedSignature.addEventListener('click', () => stampSavedSignature());
+    els.btnOpenSignatureModal.addEventListener('click', openSignatureModal);
+    els.btnInsertImage.addEventListener('click', openInsertImagePicker);
+    els.insertImageInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        processInsertedImageFile(e.target.files[0]);
+      }
+    });
+
+    // Colar imagem diretamente da área de transferência do sistema (Ctrl+V)
+    window.addEventListener('paste', (e) => {
+      const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
+      if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') return;
+      if (!state.docType || !e.clipboardData || !e.clipboardData.items) return;
+
+      for (const item of e.clipboardData.items) {
+        if (item.type && item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            processInsertedImageFile(blob);
+            return;
+          }
+        }
+      }
+    });
+
+    // Histórico e Exclusão
+    els.btnUndo.addEventListener('click', undo);
+    els.btnRedo.addEventListener('click', redo);
+    els.btnUndoMobile.addEventListener('click', undo);
+    els.btnRedoMobile.addEventListener('click', redo);
+
+    els.btnDeleteSelected.addEventListener('click', () => {
+      const page = getCurrentPage();
+      if (!page || state.selectedIds.length === 0) return;
+      const count = state.selectedIds.length;
+      pushUndoSnapshot(page);
+      const selectedSet = new Set(state.selectedIds);
+      page.annotations = page.annotations.filter((a) => !selectedSet.has(a.id));
+      state.selectedIds = [];
+      redrawAnnotations();
+      updateToolbarStates();
+      renderSingleThumbnail(state.currentPageIndex);
+      scheduleAutoSave();
+      showToast(count > 1 ? `${count} objetos excluídos.` : 'Objeto excluído.', 'info');
+    });
+
+    els.btnClearPage.addEventListener('click', () => {
+      const page = getCurrentPage();
+      if (!page || page.annotations.length === 0) return;
+      openConfirmModal(
+        'Limpar anotações desta página?',
+        'Todos os desenhos, formas e textos da página atual serão removidos. Você pode reverter usando Desfazer (Ctrl+Z).',
+        () => {
+          pushUndoSnapshot(page);
+          page.annotations = [];
+          state.selectedIds = [];
+          redrawAnnotations();
+          updateToolbarStates();
+          renderSingleThumbnail(state.currentPageIndex);
+          scheduleAutoSave();
+          showToast('Página limpa.', 'info');
+        }
+      );
+    });
+
+    els.btnCancelClear.addEventListener('click', () => {
+      els.confirmModal.classList.add('hidden');
+      state.confirmCallback = null;
+    });
+    els.btnConfirmClear.addEventListener('click', () => {
+      els.confirmModal.classList.add('hidden');
+      if (typeof state.confirmCallback === 'function') {
+        state.confirmCallback();
+      }
+      state.confirmCallback = null;
+    });
+
+    // Zoom e Navegação entre Páginas
+    els.btnZoomIn.addEventListener('click', () => setZoom(state.zoom + 0.15));
+    els.btnZoomOut.addEventListener('click', () => setZoom(state.zoom - 0.15));
+    els.btnZoomReset.addEventListener('click', () => setZoom(1.0));
+    els.btnZoomFit.addEventListener('click', () => renderCurrentPage(true));
+
+    els.btnZoomInMobile.addEventListener('click', () => setZoom(state.zoom + 0.15));
+    els.btnZoomOutMobile.addEventListener('click', () => setZoom(state.zoom - 0.15));
+    els.btnZoomFitMobile.addEventListener('click', () => renderCurrentPage(true));
+
+    els.btnPrevPage.addEventListener('click', async () => {
+      if (state.currentPageIndex > 0) {
+        commitFloatingText();
+        state.currentPageIndex--;
+        state.selectedIds = [];
+        await renderCurrentPage(false);
+      }
+    });
+
+    els.btnNextPage.addEventListener('click', async () => {
+      if (state.currentPageIndex < state.pages.length - 1) {
+        commitFloatingText();
+        state.currentPageIndex++;
+        state.selectedIds = [];
+        await renderCurrentPage(false);
+      }
+    });
+
+    // Eventos de Ponteiro no Canvas Principal + Duplo Clique para editar texto
+    els.annotationCanvas.addEventListener('pointerdown', handlePointerDown);
+    els.annotationCanvas.addEventListener('pointermove', handlePointerMove);
+    els.annotationCanvas.addEventListener('pointerup', handlePointerUp);
+    els.annotationCanvas.addEventListener('pointercancel', handlePointerUp);
+
+    els.annotationCanvas.addEventListener('dblclick', (e) => {
+      const { x, y } = getNormalizedCoords(e.clientX, e.clientY);
+      const hit = findObjectAt(x, y);
+      if (hit && hit.type === 'text') {
+        openFloatingTextEditor(hit.x, hit.y, hit);
+      }
+    });
+
+    // Editor de Texto Flutuante
+    els.btnConfirmText.addEventListener('click', commitFloatingText);
+    els.btnCancelText.addEventListener('click', cancelFloatingText);
+    els.floatingTextInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        commitFloatingText();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelFloatingText();
+      }
+    });
+
+    // Quadro de Assinatura no Modal
+    els.btnCloseSigModal.addEventListener('click', closeSignatureModal);
+    els.btnCancelSigModal.addEventListener('click', closeSignatureModal);
+    els.btnClearSigPad.addEventListener('click', () => {
+      sigPadCtx.clearRect(0, 0, els.signaturePadCanvas.width, els.signaturePadCanvas.height);
+      sigHasInk = false;
+    });
+
+    els.sigColorBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sigPadColor = btn.dataset.sigColor;
+        els.sigColorBtns.forEach((b) => {
+          b.classList.toggle('ring-2', b === btn);
+          b.classList.toggle('ring-indigo-600', b === btn);
+          b.classList.toggle('ring-1', b !== btn);
+          b.classList.toggle('ring-slate-300', b !== btn);
+        });
+      });
+    });
+
+    els.signaturePadCanvas.addEventListener('pointerdown', (e) => {
+      els.signaturePadCanvas.setPointerCapture(e.pointerId);
+      sigPadDrawing = true;
+      sigHasInk = true;
+      const rect = els.signaturePadCanvas.getBoundingClientRect();
+      const x = (e.clientX - rect.left) * (els.signaturePadCanvas.width / rect.width);
+      const y = (e.clientY - rect.top) * (els.signaturePadCanvas.height / rect.height);
+      sigPadCtx.strokeStyle = sigPadColor;
+      sigPadCtx.lineWidth = 3.2;
+      sigPadCtx.beginPath();
+      sigPadCtx.moveTo(x, y);
+    });
+
+    els.signaturePadCanvas.addEventListener('pointermove', (e) => {
+      if (!sigPadDrawing) return;
+      const rect = els.signaturePadCanvas.getBoundingClientRect();
+      const x = (e.clientX - rect.left) * (els.signaturePadCanvas.width / rect.width);
+      const y = (e.clientY - rect.top) * (els.signaturePadCanvas.height / rect.height);
+      sigPadCtx.lineTo(x, y);
+      sigPadCtx.stroke();
+    });
+
+    els.signaturePadCanvas.addEventListener('pointerup', () => {
+      sigPadDrawing = false;
+    });
+
+    els.btnSaveAndStampSig.addEventListener('click', () => {
+      if (!sigHasInk) {
+        showToast('Desenhe sua assinatura antes de salvar.', 'info');
+        return;
+      }
+      const result = exportTrimmedSignatureDataUrl();
+      if (result && result.dataUrl) {
+        try {
+          localStorage.setItem(STORAGE_SIGNATURE_KEY, result.dataUrl);
+        } catch (err) {
+          console.warn('Não foi possível persistir assinatura no localStorage:', err);
+        }
+        closeSignatureModal();
+        stampSavedSignature();
+        showToast('Assinatura salva e aplicada!', 'success');
+      }
+    });
+
+    // Atalhos de Teclado Globais
+    window.addEventListener('keydown', (e) => {
+      const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
+      if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') return;
+
+      const key = e.key.toLowerCase();
+
+      if ((e.ctrlKey || e.metaKey) && key === 's') {
+        e.preventDefault();
+        if (state.docType) saveDirect();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && key === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && key === 'a') {
+        const page = getCurrentPage();
+        if (page && page.annotations.length > 0) {
+          e.preventDefault();
+          setActiveTool('select');
+          state.selectedIds = page.annotations.map((a) => a.id);
+          redrawAnnotations();
+          updateToolbarStates();
+          showToast(`${state.selectedIds.length} itens selecionados.`, 'info');
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && key === 'd') {
+        if (state.selectedIds.length > 0) {
+          e.preventDefault();
+          duplicateSelectedObject();
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && key === 'c') {
+        if (state.selectedIds.length > 0) {
+          e.preventDefault();
+          copySelectedToClipboard();
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && key === 'v') {
+        if (state.clipboardObjects && state.clipboardObjects.length > 0) {
+          e.preventDefault();
+          pasteFromClipboard();
+        }
+        return;
+      }
+
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (state.selectedIds.length > 0) {
+          e.preventDefault();
+          els.btnDeleteSelected.click();
+        }
+        return;
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (key === 'i') {
+          e.preventDefault();
+          openInsertImagePicker();
+          return;
+        }
+        const toolShortcuts = {
+          v: 'select',
+          p: 'pen',
+          h: 'highlighter',
+          a: 'arrow',
+          r: 'rect',
+          o: 'ellipse',
+          t: 'text',
+          s: 'signature',
+          e: 'eraser'
+        };
+        if (toolShortcuts[key]) {
+          setActiveTool(toolShortcuts[key]);
+        }
+      }
+    });
+
+    // Arrastar e Soltar (Drag & Drop) na Janela
+    let dragCounter = 0;
+    window.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      dragCounter++;
+      els.dropOverlay.classList.remove('hidden');
+    });
+    window.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      dragCounter--;
+      if (dragCounter <= 0) {
+        dragCounter = 0;
+        els.dropOverlay.classList.add('hidden');
+      }
+    });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragCounter = 0;
+      els.dropOverlay.classList.add('hidden');
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+        handleFileLoad(e.dataTransfer.files[0], null);
+      }
+    });
+
+    // Redimensionamento da Janela
+    let resizeTimeout = null;
+    window.addEventListener('resize', () => {
+      if (!getCurrentPage()) return;
+      clearTimeout(resizeTimeout);
+      resizeTimeout = setTimeout(() => renderCurrentPage(false), 120);
+    });
+
+    // Inicialização da Aplicação e Restauração Automática
+    window.addEventListener('DOMContentLoaded', () => {
+      restoreSessionFromIndexedDB();
+    });
+  </script>
+</body>
+</html>
